@@ -11,7 +11,7 @@ struct Gba {
     rom: Box<[u8]>, rom_len: usize,
     ewram: Box<[u8]>, iwram: Box<[u8]>, io: Box<[u8]>,
     palette: Box<[u8]>, vram: Box<[u8]>, oam: Box<[u8]>, sram: Box<[u8]>,save_kind:u8,eeprom_addr:usize,eeprom_busy:u64,eeprom_bits:u8,flash_stage:u8,flash_bank:usize,flash_id:bool,flash_1m:bool,has_gpio:bool,has_rtc:bool,has_solar:bool,solar_count:u16,has_tilt:bool,tilt_stage:u8,has_gyro:bool,gyro_bits:u8,rumble_on:bool,gpio_data:u8,gpio_dir:u8,gpio_ctrl:u8,rtc_cmd:u8,rtc_cmd_bits:u8,rtc_out:u64,rtc_out_bits:u8,rtc_in:u64,rtc_in_bits:u8,rtc_expect:u8,rtc_kind:u8,rtc_sio:u8,rtc_control:u8,rtc_regs:[u8;7],rtc_set_cycle:u64,
-    fb: Box<[u32]>, audio: Box<[i16]>, audio_pairs: usize,
+    fb: Box<[u32]>, audio: Box<[i16]>, audio_pairs: usize,sound_route_cycle:u64,
     r: [u32; 16], cpsr: u32,bank_sp:[u32;6],bank_lr:[u32;6],spsr:[u32;6],usr_r8_12:[u32;5],fiq_r8_12:[u32;5], cycles: u64, bios_latch:u32,bios_hle:bool,memctl:u32, keys: u16, halted: bool, halt_mask:u16,halt_intr:bool,halt_stop:bool,sio_end:u64, audio_phase:u64, frame_no:u64,irq_cb:u32,irq_steps:u32,irq_pc:u32,last_dispcnt_pc:u32,dispcnt_writes:u32,fifo_a:VecDeque<i8>,fifo_b:VecDeque<i8>,fifo_phase:[u64;2],fifo_hold:[i8;2],psg_phase:[u64;2],psg_active:[bool;2],wave_phase:u64,wave_active:bool,wave_ram:[u8;32],noise_phase:u64,noise_lfsr:u16,noise_output:bool,noise_active:bool,timer_start:[u64;4],timer_base:[u16;4],timer_reload:[u16;4],timer_seen:[u64;4],timer_total:[u64;4],dma_src_writes:[u32;4],dma_src_pc:[u32;4],in_vblank:bool,dma_src_cur:[u32;4],dma_dst_cur:[u32;4],audio_hp_x:[i32;2],audio_hp_y:[i32;2],audio_delay:[[i32;3];2],audio_delay_pos:usize,last_fetch_pc:u32,last_fetch_thumb:bool,open_bus:u32,psg_clock:u64,psg_env_vol:[u8;4],psg_env_count:[u8;4],psg_length:[u16;4],psg_sweep_freq:u16,psg_sweep_count:u8,psg_sweep_neg:bool,swi_jump:bool,
 }
 
@@ -23,7 +23,7 @@ impl Gba {
             io: vec![0; 0x400].into_boxed_slice(), palette: vec![0; 0x400].into_boxed_slice(),
             vram: vec![0; 0x18000].into_boxed_slice(), oam: vec![0; 0x400].into_boxed_slice(),
             sram: vec![0xff; 0x20000].into_boxed_slice(),save_kind:0,eeprom_addr:0,eeprom_busy:0,eeprom_bits:0,flash_stage:0,flash_bank:0,flash_id:false,flash_1m:false,has_gpio:false,has_rtc:false,has_solar:false,solar_count:0,has_tilt:false,tilt_stage:0,has_gyro:false,gyro_bits:0,rumble_on:false,gpio_data:0,gpio_dir:0,gpio_ctrl:0,rtc_cmd:0,rtc_cmd_bits:0,rtc_out:0,rtc_out_bits:0,rtc_in:0,rtc_in_bits:0,rtc_expect:0,rtc_kind:0,rtc_sio:0,rtc_control:0x40,rtc_regs:[0,1,1,0,0,0,0],rtc_set_cycle:0, fb: vec![0xff00_0000; W*H].into_boxed_slice(),
-            audio: vec![0; 4096].into_boxed_slice(), audio_pairs: 0,
+            audio: vec![0; 4096].into_boxed_slice(), audio_pairs: 0,sound_route_cycle:u64::MAX,
             r: [0; 16], cpsr: 0xd3,bank_sp:[0;6],bank_lr:[0;6],spsr:[0;6],usr_r8_12:[0;5],fiq_r8_12:[0;5], cycles: 0, bios_latch:0,bios_hle:false,memctl:0x0d00_0020, keys: 0, halted:false, halt_mask:0,halt_intr:false,halt_stop:false,sio_end:0, audio_phase:0,frame_no:0,irq_cb:0,irq_steps:0,irq_pc:0,last_dispcnt_pc:0,dispcnt_writes:0,fifo_a:VecDeque::with_capacity(64),fifo_b:VecDeque::with_capacity(64),fifo_phase:[0;2],fifo_hold:[0;2],psg_phase:[0;2],psg_active:[false;2],wave_phase:0,wave_active:false,wave_ram:[0;32],noise_phase:0,noise_lfsr:0x4000,noise_output:false,noise_active:false,timer_start:[0;4],timer_base:[0;4],timer_reload:[0;4],timer_seen:[0;4],timer_total:[0;4],dma_src_writes:[0;4],dma_src_pc:[0;4],in_vblank:false,dma_src_cur:[0;4],dma_dst_cur:[0;4],audio_hp_x:[0;2],audio_hp_y:[0;2],audio_delay:[[0;3];2],audio_delay_pos:0,last_fetch_pc:u32::MAX,last_fetch_thumb:false,open_bus:0,psg_clock:0,psg_env_vol:[0;4],psg_env_count:[0;4],psg_length:[0;4],psg_sweep_freq:0,psg_sweep_count:0,psg_sweep_neg:false,swi_jump:false,
         }
     }
@@ -34,6 +34,7 @@ impl Gba {
         self.vram.fill(0); self.oam.fill(0); self.fb.fill(0xffff_ffff);
         self.r = [0; 16]; self.r[15] = 0; self.cpsr = 0xd3;self.bank_sp=[0;6];self.bank_lr=[0;6];self.spsr=[0;6];self.usr_r8_12=[0;5];self.fiq_r8_12=[0;5]; self.cycles = 0;self.bios_latch=0;self.bios_hle=false;self.memctl=0x0d00_0020; self.audio_pairs = 0;self.halted=false;self.halt_mask=0;self.halt_intr=false;self.halt_stop=false;self.sio_end=0;self.audio_phase=0;self.frame_no=0;self.irq_cb=0;self.irq_steps=0;self.irq_pc=0;self.last_dispcnt_pc=0;self.dispcnt_writes=0;self.fifo_a.clear();self.fifo_b.clear();self.fifo_phase=[0;2];self.fifo_hold=[0;2];self.psg_phase=[0;2];self.psg_active=[false;2];self.wave_phase=0;self.wave_active=false;self.wave_ram=[0;32];self.noise_phase=0;self.noise_lfsr=0x4000;self.noise_output=false;self.noise_active=false;self.timer_start=[0;4];self.timer_base=[0;4];self.timer_reload=[0;4];self.timer_seen=[0;4];self.timer_total=[0;4];self.dma_src_writes=[0;4];self.dma_src_pc=[0;4];self.in_vblank=false;self.dma_src_cur=[0;4];self.dma_dst_cur=[0;4];self.audio_hp_x=[0;2];self.audio_hp_y=[0;2];self.audio_delay=[[0;3];2];self.audio_delay_pos=0;self.last_fetch_pc=u32::MAX;self.last_fetch_thumb=false;self.open_bus=0;self.psg_clock=0;self.psg_env_vol=[0;4];self.psg_env_count=[0;4];self.psg_length=[0;4];self.psg_sweep_freq=0;self.psg_sweep_count=0;self.psg_sweep_neg=false;self.swi_jump=false;self.eeprom_addr=0;self.eeprom_busy=0;self.eeprom_bits=0;self.flash_stage=0;self.flash_bank=0;self.flash_id=false;self.solar_count=0;self.tilt_stage=0;self.gyro_bits=0;self.rumble_on=false;self.gpio_data=0;self.gpio_dir=0;self.gpio_ctrl=0;self.rtc_cmd=0;self.rtc_cmd_bits=0;self.rtc_out=0;self.rtc_out_bits=0;self.rtc_in=0;self.rtc_in_bits=0;self.rtc_expect=0;self.rtc_kind=0;self.rtc_sio=0;self.rtc_regs=rtc_now;self.rtc_set_cycle=0;
         self.eeprom_bits=eeprom_bits;
+        self.sound_route_cycle=u64::MAX;
         self.write16(0x0400_0020,0x100);self.write16(0x0400_0026,0x100);self.write16(0x0400_0030,0x100);self.write16(0x0400_0036,0x100);
         self.io[0x88]=0;self.io[0x89]=2;
         self.io[0x128]=4;
@@ -47,7 +48,7 @@ impl Gba {
     fn data_cycles(&self,a:u32,word:bool)->u64{self.data_cycles_seq(a,word,false)}
     fn update_key_irq(&mut self){let ctl=self.read16(0x0400_0132);if ctl&0x4000==0{return}let selected=ctl&0x03ff;let hit=if ctl&0x8000!=0{self.keys&selected==selected}else{self.keys&selected!=0};if hit{self.io[0x203]|=0x10}}
     fn update_sio(&mut self){if self.sio_end==0||self.cycles<self.sio_end{return}self.sio_end=0;self.io[0x128]&=!0x80;if self.io[0x129]&0x30==0x20{let send=[self.io[0x12a],self.io[0x12b]];self.io[0x120..0x128].fill(0xff);self.io[0x120..0x122].copy_from_slice(&send)}else if self.io[0x129]&0x10!=0{self.io[0x120..0x124].fill(0xff)}else{self.io[0x12a]=0xff}if self.io[0x129]&0x40!=0{self.io[0x202]|=0x80}}
-    fn clear_sound_state(&mut self){self.fifo_a.clear();self.fifo_b.clear();self.fifo_phase=[0;2];self.fifo_hold=[0;2];self.psg_phase=[0;2];self.psg_active=[false;2];self.wave_phase=0;self.wave_active=false;self.wave_ram.fill(0);self.noise_phase=0;self.noise_lfsr=0x4000;self.noise_output=false;self.noise_active=false;self.psg_clock=0;self.psg_env_vol=[0;4];self.psg_env_count=[0;4];self.psg_length=[0;4];self.psg_sweep_freq=0;self.psg_sweep_count=0;self.psg_sweep_neg=false}
+    fn clear_sound_state(&mut self){self.fifo_a.clear();self.fifo_b.clear();self.fifo_phase=[0;2];self.fifo_hold=[0;2];self.psg_phase=[0;2];self.psg_active=[false;2];self.wave_phase=0;self.wave_active=false;self.wave_ram.fill(0);self.noise_phase=0;self.noise_lfsr=0x4000;self.noise_output=false;self.noise_active=false;self.psg_clock=0;self.psg_env_vol=[0;4];self.psg_env_count=[0;4];self.psg_length=[0;4];self.psg_sweep_freq=0;self.psg_sweep_count=0;self.psg_sweep_neg=false;self.audio_hp_x=[0;2];self.audio_hp_y=[0;2];self.audio_delay=[[0;3];2];self.audio_delay_pos=0}
     fn power_off_psg(&mut self){self.psg_phase=[0;2];self.psg_active=[false;2];self.wave_phase=0;self.wave_active=false;self.noise_phase=0;self.noise_lfsr=0x4000;self.noise_output=false;self.noise_active=false;self.psg_clock=0;self.psg_env_vol=[0;4];self.psg_env_count=[0;4];self.psg_length=[0;4];self.psg_sweep_freq=0;self.psg_sweep_count=0;self.psg_sweep_neg=false;self.audio_hp_x=[0;2];self.audio_hp_y=[0;2];self.audio_delay=[[0;3];2];self.audio_delay_pos=0}
     fn timer_ticks(&self,n:usize)->u64{let ctl=self.io[0x102+n*4];if ctl&0x80==0{return 0}if ctl&4!=0&&n>0{self.timer_overflows(n-1).saturating_sub(self.timer_start[n])}else{let div=[1u64,64,256,1024][(ctl&3)as usize];(self.cycles-self.timer_start[n])/div}}
     fn timer_overflows(&self,n:usize)->u64{self.timer_total[n]+self.timer_ticks(n)/(0x1_0000u64-self.timer_base[n]as u64).max(1)}
@@ -169,7 +170,7 @@ impl Gba {
     fn operand2(&self,op:u32)->u32{self.operand2_c(op).0}
     fn step_arm(&mut self,op:u32){let pc=self.r[15];self.r[15]=pc.wrapping_add(8);if !self.cond(op>>28){self.r[15]=pc+4;return}
         if op&0x0fff_fff0==0x012f_ff10 {let x=self.r[(op&15)as usize];self.cpsr=(self.cpsr&!0x20)|((x&1)<<5);self.r[15]=x&if x&1!=0{!1}else{!3};return}
-        if op&0x0f00_0000==0x0f00_0000{self.swi((op&255)as u8);if !self.swi_jump{self.r[15]=pc+4}return}
+        if op&0x0f00_0000==0x0f00_0000{self.swi(((op>>16)&255)as u8);if !self.swi_jump{self.r[15]=pc+4}return}
         if op&0x0fbf_0fff==0x010f_0000{let rd=((op>>12)&15)as usize;let bank=Self::mode_bank(self.cpsr);self.r[rd]=if op&0x0040_0000!=0{self.spsr[bank]}else{self.cpsr};self.r[15]=pc+4;return}
         if op&0x0fb0_fff0==0x0120_f000||op&0x0fb0_f000==0x0320_f000{let v=if op>>25&1!=0{let x=op&255;x.rotate_right(((op>>8)&15)*2)}else{self.r[(op&15)as usize]};let fields=(op>>16)&15;let mut mask=0;if fields&1!=0{mask|=0xff}if fields&2!=0{mask|=0xff00}if fields&4!=0{mask|=0xff0000}if fields&8!=0{mask|=0xff000000}mask&=0xff00_00ff;if op&0x0040_0000!=0{let bank=Self::mode_bank(self.cpsr);if bank!=0{self.spsr[bank]=(self.spsr[bank]&!mask)|(v&mask)}}else{mask&=!0x20;if self.cpsr&31==0x10{mask&=0xff00_0000}self.set_cpsr_masked(v,mask)}self.r[15]=pc+4;return}
         if op&0x0f80_00f0==0x0080_0090{let rdhi=((op>>16)&15)as usize;let rdlo=((op>>12)&15)as usize;let rs=((op>>8)&15)as usize;let rm=(op&15)as usize;let signed=op>>22&1!=0;self.cycles+=Self::mul_long_cycles(self.r[rs],signed)+1+if op>>21&1!=0{1}else{0};let mut v=if signed{((self.r[rm]as i32 as i64)*(self.r[rs]as i32 as i64))as u64}else{self.r[rm]as u64*self.r[rs]as u64};if op>>21&1!=0{v=v.wrapping_add(((self.r[rdhi]as u64)<<32)|self.r[rdlo]as u64)}self.r[rdlo]=v as u32;self.r[rdhi]=(v>>32)as u32;if op>>20&1!=0{self.set_nz(self.r[rdhi]);if v==0{self.cpsr|=1<<30}else{self.cpsr&=!(1<<30)}}self.r[15]=pc+4;return}
@@ -223,7 +224,7 @@ impl Gba {
     fn hardware_irq(&mut self){self.update_sio();self.update_key_irq();let pending=self.read16(0x0400_0200)&self.read16(0x0400_0202);let wake=if self.halt_intr{let flags=self.read16(0x0400_0202)&self.halt_mask;if self.halt_stop{flags&self.read16(0x0400_0200)}else{flags}}else{pending};if wake!=0{self.halted=false;self.halt_intr=false;self.halt_stop=false}if pending==0||self.read16(0x0400_0208)&1==0||self.cpsr&0x80!=0{return}let saved_r=self.r;let saved_c=self.cpsr;let saved_sp=self.bank_sp;let saved_lr=self.bank_lr;let saved_usr=self.usr_r8_12;let saved_fiq=self.fiq_r8_12;let pc=self.r[15];self.spsr[2]=self.cpsr;self.set_cpsr_masked((self.cpsr&0x40)|0x92,0xff);self.r[14]=pc+4;self.r[15]=0x18;let mut ok=false;for n in 0..100_000{self.irq_steps=n;self.step();if self.cpsr&31==saved_c&31&&self.r[15]==pc{ok=true;break}}self.irq_pc=self.r[15];if !ok{self.r=saved_r;self.cpsr=saved_c;self.bank_sp=saved_sp;self.bank_lr=saved_lr;self.usr_r8_12=saved_usr;self.fiq_r8_12=saved_fiq}}
     fn vblank_callback(&mut self){if self.read16(0x0400_0200)&1==0||self.read16(0x0400_0208)&1==0||self.read16(0x0400_0004)&8==0{return}self.io[0x202]|=1;self.hardware_irq()}
     fn text_bg_pixel(&self,bg:usize,x:usize,y:usize)->Option<(u16,u16)>{let cnt=self.read16(0x0400_0008+(bg as u32)*2);let mos=self.io16_raw(0x4c);let(mx,my)=if cnt&0x40!=0{(((mos&15)+1)as usize,(((mos>>4)&15)+1)as usize)}else{(1,1)};let sx=(x-x%mx+self.io16_raw(0x10+bg*4)as usize)&511;let sy=(y-y%my+self.io16_raw(0x12+bg*4)as usize)&511;let size=(cnt>>14)&3;let(w,h)=match size{0=>(256,256),1=>(512,256),2=>(256,512),_=>(512,512)};let px=sx%w;let py=sy%h;let block=(px/256)+(py/256)*(w/256);let map=(0x0600_0000+(((cnt>>8)&31)as u32)*0x800+(block as u32)*0x800)+((((py&255)/8)*32+(px&255)/8)as u32)*2;let e=self.read16(map);let mut tx=px&7;let mut ty=py&7;if e&0x400!=0{tx=7-tx}if e&0x800!=0{ty=7-ty}let tile=(e&0x3ff)as u32;let chr=0x0600_0000+(((cnt>>2)&3)as u32)*0x4000;if cnt&0x80!=0{let a=chr+tile*64+(ty*8+tx)as u32;if a>=0x0601_0000{return None}let ix=self.read8(a)as u16;if ix==0{None}else{Some((self.read16(0x0500_0000+(ix as u32)*2),cnt&3))}}else{let a=chr+tile*32+(ty*4+tx/2)as u32;if a>=0x0601_0000{return None}let b=self.read8(a);let ix=if tx&1==0{b&15}else{b>>4};if ix==0{None}else{let pal=(e>>12)as u32;Some((self.read16(0x0500_0000+(pal*16+ix as u32)*2),cnt&3))}}}
-    fn affine_bg_pixel(&self,bg:usize,x:usize,y:usize)->Option<(u16,u16)>{let cnt=self.read16(0x0400_0008+(bg as u32)*2);let mos=self.io16_raw(0x4c);let(mx,my)=if cnt&0x40!=0{(((mos&15)+1)as usize,(((mos>>4)&15)+1)as usize)}else{(1,1)};let x=x-x%mx;let y=y-y%my;let o=0x20+(bg-2)*0x10;let pa=self.io16_raw(o)as i16 as i32;let pb=self.io16_raw(o+2)as i16 as i32;let pc=self.io16_raw(o+4)as i16 as i32;let pd=self.io16_raw(o+6)as i16 as i32;let sign28=|v:u32|->i32{((v<<4)as i32)>>4};let rx=sign28(self.io32_raw(o+8));let ry=sign28(self.io32_raw(o+12));let mut sx=(rx+pa*x as i32+pb*y as i32)>>8;let mut sy=(ry+pc*x as i32+pd*y as i32)>>8;let size=128i32<<((cnt>>14)&3);if cnt&0x2000!=0{sx=sx.rem_euclid(size);sy=sy.rem_euclid(size)}else if sx<0||sy<0||sx>=size||sy>=size{return None}let map=0x0600_0000+(((cnt>>8)&31)as u32)*0x800;let tiles=(size/8)as u32;let tile=self.read8(map+(sy as u32/8)*tiles+sx as u32/8)as u32;let chr=0x0600_0000+(((cnt>>2)&3)as u32)*0x4000;let ix=self.read8(chr+tile*64+((sy as u32&7)*8)+(sx as u32&7))as u32;if ix==0{None}else{Some((self.read16(0x0500_0000+ix*2),cnt&3))}}
+    fn affine_bg_pixel(&self,bg:usize,x:usize,y:usize)->Option<(u16,u16)>{let cnt=self.read16(0x0400_0008+(bg as u32)*2);let mos=self.io16_raw(0x4c);let(mx,my)=if cnt&0x40!=0{(((mos&15)+1)as usize,(((mos>>4)&15)+1)as usize)}else{(1,1)};let x=x-x%mx;let y=y-y%my;let o=0x20+(bg-2)*0x10;let pa=self.io16_raw(o)as i16 as i32;let pb=self.io16_raw(o+2)as i16 as i32;let pc=self.io16_raw(o+4)as i16 as i32;let pd=self.io16_raw(o+6)as i16 as i32;let sign28=|v:u32|->i32{((v<<4)as i32)>>4};let rx=sign28(self.io32_raw(o+8));let ry=sign28(self.io32_raw(o+12));let mut sx=(rx+pa*x as i32+pb*y as i32)>>8;let mut sy=(ry+pc*x as i32+pd*y as i32)>>8;let size=128i32<<((cnt>>14)&3);if cnt&0x2000!=0{sx=sx.rem_euclid(size);sy=sy.rem_euclid(size)}else if sx<0||sy<0||sx>=size||sy>=size{return None}let map=0x0600_0000+(((cnt>>8)&31)as u32)*0x800+(sy as u32/8)*(size as u32/8)+sx as u32/8;let tile=if map<0x0601_0000{self.read8(map)as u32}else{0};let chr=0x0600_0000+(((cnt>>2)&3)as u32)*0x4000;let ix=self.read8(chr+tile*64+((sy as u32&7)*8)+(sx as u32&7))as u32;if ix==0{None}else{Some((self.read16(0x0500_0000+ix*2),cnt&3))}}
     fn bitmap_bg_pixel(&self,mode:u16,x:usize,y:usize,dc:u16)->Option<(u16,u16)>{let cnt=self.read16(0x0400_000c);let mos=self.io16_raw(0x4c);let(mx,my)=if cnt&0x40!=0{(((mos&15)+1)as usize,(((mos>>4)&15)+1)as usize)}else{(1,1)};let x=x-x%mx;let y=y-y%my;let pa=self.io16_raw(0x20)as i16 as i32;let pb=self.io16_raw(0x22)as i16 as i32;let pc=self.io16_raw(0x24)as i16 as i32;let pd=self.io16_raw(0x26)as i16 as i32;let sign28=|v:u32|->i32{((v<<4)as i32)>>4};let sx=(sign28(self.io32_raw(0x28))+pa*x as i32+pb*y as i32)>>8;let sy=(sign28(self.io32_raw(0x2c))+pc*x as i32+pd*y as i32)>>8;let(w,h)=if mode==5{(160,128)}else{(240,160)};if sx<0||sy<0||sx>=w||sy>=h{return None}let page=if mode!=3&&dc&0x10!=0{0xa000}else{0};let c=if mode==4{let ix=self.read8(0x0600_0000+page+(sy*w+sx)as u32)as u32;if ix==0{return None}self.read16(0x0500_0000+ix*2)}else{self.read16(0x0600_0000+page+((sy*w+sx)*2)as u32)};Some((c,cnt&3))}
     fn obj_limit(&self,y:usize,dc:u16)->usize{let dims=[[(8,8),(16,16),(32,32),(64,64)],[(16,8),(32,8),(32,16),(64,32)],[(8,16),(8,32),(16,32),(32,64)]];let budget=if dc&0x20!=0{954}else{1210};let mut used=0;for n in 0..128{let o=n*8;let a0=u16::from_le_bytes([self.oam[o],self.oam[o+1]]);if a0&0x0300==0x0200||a0&0x0c00==0x0c00{continue}let shape=((a0>>14)&3)as usize;if shape==3{continue}let a1=u16::from_le_bytes([self.oam[o+2],self.oam[o+3]]);let(w,h)=dims[shape][((a1>>14)&3)as usize];let affine=a0&0x0100!=0;let bh=if affine&&a0&0x0200!=0{h*2}else{h};let mut dy=y as i32-(a0&0xff)as i32;if dy< -128{dy+=256}if dy<0||dy>=bh{continue}let bw=if affine&&a0&0x0200!=0{w*2}else{w};let cost=if affine{10+bw*2}else{w};if used+cost>budget{return n}used+=cost}128}
     fn obj_pixel_limited(&self,x:usize,y:usize,dc:u16,window:bool,limit:usize)->Option<(u16,u16,bool)>{let mut best:Option<(u16,u16,usize,bool)>=None;let dims=[[(8,8),(16,16),(32,32),(64,64)],[(16,8),(32,8),(32,16),(64,32)],[(8,16),(8,32),(16,32),(32,64)]];for n in 0..limit{let o=n*8;let a0=u16::from_le_bytes([self.oam[o],self.oam[o+1]]);let a1=u16::from_le_bytes([self.oam[o+2],self.oam[o+3]]);let a2=u16::from_le_bytes([self.oam[o+4],self.oam[o+5]]);if a0&0x0300==0x0200||if window{a0&0x0c00!=0x0800}else{a0&0x0c00>=0x0800}{continue}let shape=((a0>>14)&3)as usize;if shape==3{continue}let size=((a1>>14)&3)as usize;let(w,h)=dims[shape][size];let affine=a0&0x0100!=0;let(bw,bh)=if affine&&a0&0x0200!=0{(w*2,h*2)}else{(w,h)};let ox=(a1&0x1ff)as i32;let oy=(a0&0xff)as i32;let mut dx=x as i32-ox;if dx< -256{dx+=512}let mut dy=y as i32-oy;if dy< -128{dy+=256}if dx<0||dy<0||dx>=bw||dy>=bh{continue}if a0&0x1000!=0{let m=self.read16(0x0400_004c);let mx=(((m>>8)&15)+1)as i32;let my=(((m>>12)&15)+1)as i32;dx-=x as i32%mx;dy-=y as i32%my}let(mut px,mut py)=if affine{let ai=((a1>>9)&31)as usize;let param=|k:usize|->i32{let q=ai*32+6+k*8;u16::from_le_bytes([self.oam[q],self.oam[q+1]])as i16 as i32};let cx=dx-bw/2;let cy=dy-bh/2;((param(0)*cx+param(1)*cy+(w/2)*256)>>8,(param(2)*cx+param(3)*cy+(h/2)*256)>>8)}else{(dx,dy)};if px<0||py<0||px>=w||py>=h{continue}if !affine{if a1&0x1000!=0{px=w-1-px}if a1&0x2000!=0{py=h-1-py}}let color256=a0&0x2000!=0;let raw=(a2&0x3ff)as u32;if dc&7>=3&&raw<512{continue}let base=raw&if color256{!1}else{!0};let stride=if dc&0x40!=0{(w/8)as u32*if color256{2}else{1}}else{32};let tile=base+(py as u32/8)*stride+(px as u32/8)*if color256{2}else{1};let addr=0x0601_0000+tile*32+(py as u32&7)*if color256{8}else{4}+(px as u32&7)/if color256{1}else{2};let b=self.read8(addr);let ix=if color256{b}else if px&1==0{b&15}else{b>>4};if ix==0{continue}let pi=if color256{ix as u32}else{((a2>>12)as u32)*16+ix as u32};let c=self.read16(0x0500_0200+pi*2);let p=(a2>>10)&3;if best.map_or(true,|q|(p,n)<(q.1,q.2)){best=Some((c,p,n,a0&0x0c00==0x0400))}}best.map(|q|(q.0,q.1,q.3))}
@@ -746,6 +747,28 @@ mod tests {
     }
 
     #[test]
+    fn text_background_screen_maps_can_cross_into_obj_vram() {
+        let mut g=Gba::new();
+        g.write16(0x0400_0008,0x5f00); // 512x256, screen base 31
+        g.write16(0x0400_0010,256);
+        g.write16(0x0601_0000,1); // second screen block crosses the 64K boundary
+        g.vram[0x20]=1;g.write16(0x0500_0002,0x03e0);
+        assert_eq!(g.text_bg_pixel(0,0,0),Some((0x03e0,0)));
+    }
+
+    #[test]
+    fn affine_background_map_fetches_past_bg_vram_read_zero() {
+        let mut g=Gba::new();
+        g.write16(0x0400_000c,0xdf00); // 1024x1024, screen base 31
+        g.write16(0x0400_0020,0x0100);g.write16(0x0400_0026,0x0100);
+        g.write32(0x0400_002c,128<<8);
+        g.write16(0x0601_0000,1); // inaccessible affine map byte
+        g.vram[..64].fill(2);g.vram[64..128].fill(1);
+        g.write16(0x0500_0002,0x03e0);g.write16(0x0500_0004,0x7c00);
+        assert_eq!(g.affine_bg_pixel(2,0,0),Some((0x7c00,0)),"inaccessible map data selects tile zero");
+    }
+
+    #[test]
     fn dma_internal_pointers_wrap_to_channel_bus_width() {
         let mut g=Gba::new();
         g.write16(0x07ff_fffe,0x55aa);
@@ -989,6 +1012,17 @@ mod tests {
         g.cycles=10;
         assert_eq!(g.read16(0x0d00_0000),1);
         assert_eq!(g.read32(0x0d00_0000),0x0001_0001);
+    }
+
+    #[test]
+    fn arm_and_thumb_swi_extract_their_respective_comment_bytes() {
+        let mut arm=Gba::new();arm.r[15]=0x0300_0000;
+        arm.step_arm(0xef0d_0000); // ARM BIOS convention: SWI 0Dh << 16
+        assert_eq!(arm.r[0],0xbaae_187f);assert_eq!(arm.r[15],0x0300_0004);
+
+        let mut thumb=Gba::new();thumb.r[15]=0x0300_0000;
+        thumb.step_thumb(0xdf0d);
+        assert_eq!(thumb.r[0],0xbaae_187f);assert_eq!(thumb.r[15],0x0300_0002);
     }
 
     #[test]
@@ -1502,12 +1536,15 @@ mod tests {
         g.fifo_a.push_back(7);g.fifo_phase=[11,12];g.fifo_hold=[3,4];
         g.psg_active=[true,true];g.wave_active=true;g.noise_active=true;
         g.wave_ram.fill(0xaa);g.noise_lfsr=3;g.psg_clock=99;
+        g.audio_hp_x=[1,2];g.audio_hp_y=[3,4];g.audio_delay=[[5;3],[6;3]];g.audio_delay_pos=2;
         g.r[0]=64;g.swi(1);
         assert!(g.fifo_a.is_empty()&&g.fifo_b.is_empty());
         assert_eq!(g.fifo_phase,[0;2]);assert_eq!(g.fifo_hold,[0;2]);
         assert_eq!(g.psg_active,[false;2]);assert!(!g.wave_active&&!g.noise_active);
         assert!(g.wave_ram.iter().all(|&v|v==0));
         assert_eq!(g.noise_lfsr,0x4000);assert!(!g.noise_output);assert_eq!(g.psg_clock,0);
+        assert_eq!(g.audio_hp_x,[0;2]);assert_eq!(g.audio_hp_y,[0;2]);
+        assert_eq!(g.audio_delay,[[0;3];2]);assert_eq!(g.audio_delay_pos,0);
         assert_eq!(g.read16(0x0400_0088),0x0200);
     }
 
