@@ -36,6 +36,7 @@ impl Gba {
         self.ewram.fill(0); self.iwram.fill(0); self.io.fill(0); self.palette.fill(0);
         self.vram.fill(0); self.oam.fill(0); self.fb.fill(0xffff_ffff);
         self.r = [0; 16]; self.r[15] = 0; self.cpsr = 0xd3;self.bank_sp=[0;6];self.bank_lr=[0;6];self.spsr=[0;6];self.usr_r8_12=[0;5];self.fiq_r8_12=[0;5]; self.cycles = 0;self.bios_latch=0;self.bios_hle=false;self.memctl=0x0d00_0020; self.audio_pairs = 0;self.halted=false;self.halt_mask=0;self.halt_intr=false;self.halt_stop=false;self.sio_end=0;self.sio_send=0;self.audio_phase=0;self.frame_no=0;self.frame_deadline=0;self.irq_cb=0;self.irq_steps=0;self.irq_pc=0;self.last_dispcnt_pc=0;self.dispcnt_writes=0;self.fifo_a.clear();self.fifo_b.clear();self.fifo_phase=[0;2];self.fifo_hold=[0;2];self.psg_phase=[0;2];self.psg_active=[false;2];self.wave_phase=0;self.wave_active=false;self.wave_ram=[0;32];self.noise_phase=0;self.noise_lfsr=0x4000;self.noise_output=false;self.noise_active=false;self.timer_start=[0;4];self.timer_base=[0;4];self.timer_reload=[0;4];self.timer_seen=[0;4];self.timer_total=[0;4];self.dma_src_writes=[0;4];self.dma_src_pc=[0;4];self.in_vblank=false;self.in_hblank=false;self.scanline_override=0xff;self.vcount_write_lines=[0;4];self.blank_prefix=0;self.blank_suffix=0xff;self.preblank_dispcnt=0;self.dma_src_cur=[0;4];self.dma_dst_cur=[0;4];self.audio_hp_x=[0;2];self.audio_hp_y=[0;2];self.audio_delay=[[0;3];2];self.audio_delay_pos=0;self.last_fetch_pc=u32::MAX;self.last_exec_pc=u32::MAX;self.last_fetch_thumb=false;self.open_bus=0;self.psg_clock=0;self.psg_env_vol=[0;4];self.psg_env_count=[0;4];self.psg_length=[0;4];self.psg_sweep_freq=0;self.psg_sweep_count=0;self.psg_sweep_neg=false;self.swi_jump=false;self.eeprom_addr=0;self.eeprom_busy=0;self.eeprom_bits=0;self.flash_stage=0;self.flash_bank=0;self.flash_id=false;self.solar_count=0;self.tilt_stage=0;self.gyro_bits=0;self.rumble_on=false;self.gpio_data=0;self.gpio_dir=0;self.gpio_ctrl=0;self.rtc_cmd=0;self.rtc_cmd_bits=0;self.rtc_out=0;self.rtc_out_bits=0;self.rtc_in=0;self.rtc_in_bits=0;self.rtc_expect=0;self.rtc_kind=0;self.rtc_sio=0;self.rtc_regs=rtc_now;self.rtc_set_cycle=0;
+        self.audio_phase=4_194_304;
         self.eeprom_bits=eeprom_bits;self.eeprom_busy=eeprom_busy;
         self.io[0]=0x80;
         self.write16(0x0400_0020,0x100);self.write16(0x0400_0026,0x100);self.write16(0x0400_0030,0x100);self.write16(0x0400_0036,0x100);
@@ -186,6 +187,7 @@ impl Gba {
         0x16|0x17=>{let mut s=self.r[0]+4;let mut d=self.r[1];let len=(self.read32(self.r[0])>>8).min(0x0100_0000)as usize;let mut out=Vec::with_capacity(len);let mut v=0u8;for _ in 0..len{v=v.wrapping_add(self.read8(s));s+=1;out.push(v)}if n==0x17{for q in out.chunks(2){self.write16(d,q[0]as u16|((q.get(1).copied().unwrap_or(0)as u16)<<8));d+=2}}else{for v in out{self.write8(d,v);d+=1}}},
         0x18=>{let mut s=self.r[0]+4;let mut d=self.r[1];let len=(self.read32(self.r[0])>>8).min(0x0100_0000);let mut v=0u16;for _ in 0..len/2{v=v.wrapping_add(self.read16(s));s+=2;self.write16(d,v);d+=2}},
         0x19=>{let v=self.read16(0x0400_0088)&0xc000|if self.r[0]!=0{0x0200}else{0};self.write16(0x0400_0088,v)},
+        0x1e=>{self.fifo_a.clear();self.fifo_b.clear();self.fifo_hold=[0;2]},
         0x1f=>{let a=self.r[0].wrapping_add(4);let base=if a<0x4000{Self::raw_bios32(a)}else{self.read32(a)};self.r[0]=Self::bios_midi_freq(base,self.r[1],self.r[2])},
         0x26=>{let cycles=self.cycles;let frame=self.frame_no;let phase=self.audio_phase;let deadline=self.frame_deadline;self.reset();self.cycles=cycles;self.rtc_set_cycle=cycles;self.frame_no=frame;self.audio_phase=phase;self.frame_deadline=deadline;self.swi_jump=true},
         0x27=>{self.halted=true;if self.r[2]&0x80!=0{self.halt_mask=0x3080;self.halt_intr=true;self.halt_stop=true}else{self.halt_intr=false;self.halt_stop=false}},
@@ -894,6 +896,32 @@ mod tests {
         for tick in 1..=16 {g.psg_clock=tick*256-1;g.clock_psg()}
         assert!(g.psg_active[0]);
         assert_eq!(g.psg_sweep_freq,0x600);
+    }
+
+    #[test]
+    fn sound_channel_clear_stops_direct_sound_without_resetting_its_clock() {
+        let mut g=Gba::new();
+        g.fifo_a.extend([1,2,3]);g.fifo_b.extend([-1,-2]);
+        g.fifo_hold=[7,-8];g.fifo_phase=[123,456];
+        g.psg_active=[true,true];g.wave_active=true;g.noise_active=true;
+        g.io[0xc6]=0x40;g.io[0xc7]=0xb6;
+        g.swi(0x1e);
+        assert!(g.fifo_a.is_empty()&&g.fifo_b.is_empty());
+        assert_eq!(g.fifo_hold,[0;2]);
+        assert_eq!(g.fifo_phase,[123,456],"clearing channels does not restart their selected timers");
+        assert_eq!(g.psg_active,[true,true]);assert!(g.wave_active&&g.noise_active);
+        assert_eq!(g.io16_raw(0xc6),0xb640,"the caller retains ownership of DMA configuration");
+    }
+
+    #[test]
+    fn frame_audio_counts_follow_reference_fractional_phase() {
+        let mut g=Gba::new();g.reset();g.halted=true;g.halt_intr=true;g.halt_stop=true;
+        let mut counts=Vec::new();
+        for _ in 0..10{g.run_frame();counts.push(g.audio_pairs);g.audio_pairs=0}
+        assert_eq!(&counts[..5],&[2048,549,549,548,549]);
+        assert_eq!(counts.iter().sum::<usize>(),6986);
+        for _ in 10..30{g.run_frame();counts.push(g.audio_pairs);g.audio_pairs=0}
+        assert_eq!(counts.iter().sum::<usize>(),17_959);
     }
 
     #[test]
