@@ -196,19 +196,20 @@ impl Gba {
         if op&0x0f80_00f0==0x0080_0090{let rdhi=((op>>16)&15)as usize;let rdlo=((op>>12)&15)as usize;let rs=((op>>8)&15)as usize;let rm=(op&15)as usize;let signed=op>>22&1!=0;self.cycles+=Self::mul_long_cycles(self.r[rs],signed)+1+if op>>21&1!=0{1}else{0};let mut v=if signed{((self.r[rm]as i32 as i64)*(self.r[rs]as i32 as i64))as u64}else{self.r[rm]as u64*self.r[rs]as u64};if op>>21&1!=0{v=v.wrapping_add(((self.r[rdhi]as u64)<<32)|self.r[rdlo]as u64)}self.r[rdlo]=v as u32;self.r[rdhi]=(v>>32)as u32;if op>>20&1!=0{self.set_nz(self.r[rdhi]);if v==0{self.cpsr|=1<<30}else{self.cpsr&=!(1<<30)}}self.r[15]=pc+4;return}
         if op&0x0fb0_0ff0==0x0100_0090{let rn=((op>>16)&15)as usize;let rd=((op>>12)&15)as usize;let rm=(op&15)as usize;let a=self.r[rn];let word=op&0x0040_0000==0;self.cycles+=self.data_cycles(a,word)*2+1;if !word{let old=self.data_read8(a);self.write8(a,self.r[rm]as u8);self.r[rd]=old as u32}else{let old=self.data_read32(a);self.write32(a,self.r[rm]);self.r[rd]=old}self.r[15]=pc+4;return}
         if op&0x0fc0_00f0==0x0000_0090{let rd=((op>>16)&15)as usize;let rn=((op>>12)&15)as usize;let rs=((op>>8)&15)as usize;let rm=(op&15)as usize;self.cycles+=Self::mul_cycles(self.r[rs])+if op>>21&1!=0{1}else{0};let mut v=self.r[rm].wrapping_mul(self.r[rs]);if op>>21&1!=0{v=v.wrapping_add(self.r[rn])}self.r[rd]=v;if op>>20&1!=0{self.set_nz(v)}if self.r[15]==pc+8{self.r[15]=pc+4}return}
-        if op&0x0e00_0090==0x0000_0090{let rn=((op>>16)&15)as usize;let rd=((op>>12)&15)as usize;let pre=op>>24&1!=0;let up=op>>23&1!=0;let imm=op>>22&1!=0;let load=op>>20&1!=0;let ty=(op>>5)&3;if !load&&ty>=2||load&&ty==0{self.undefined_exception(pc+4);return}let off=if imm{((op>>8)&15)*16+(op&15)}else{self.r[(op&15)as usize]};let delta=if up{off}else{0u32.wrapping_sub(off)};let a=if pre{self.r[rn].wrapping_add(delta)}else{self.r[rn]};self.cycles+=self.data_cycles(a,false)+if load{1}else{0};if load{self.r[rd]=match ty{1=>self.load16(a),2=>self.data_read8(a)as i8 as i32 as u32,_=>self.load16s(a)}}else if ty==1{self.write16(a,if rd==15{(pc+12)as u16}else{self.r[rd]as u16})}if !pre||op>>21&1!=0{self.r[rn]=self.r[rn].wrapping_add(delta)}if self.r[15]==pc+8{self.r[15]=pc+4}else if load&&rd==15{self.r[15]&=!3}return}
+        if op&0x0e00_0090==0x0000_0090{let rn=((op>>16)&15)as usize;let rd=((op>>12)&15)as usize;let pre=op>>24&1!=0;let up=op>>23&1!=0;let imm=op>>22&1!=0;let load=op>>20&1!=0;let ty=(op>>5)&3;if !load&&ty>=2||load&&ty==0{self.undefined_exception(pc+4);return}let off=if imm{((op>>8)&15)*16+(op&15)}else{self.r[(op&15)as usize]};let delta=if up{off}else{0u32.wrapping_sub(off)};let a=if pre{self.r[rn].wrapping_add(delta)}else{self.r[rn]};self.cycles+=self.data_cycles(a,false)+if load{1}else{0};if load{self.r[rd]=match ty{1=>self.load16(a),2=>self.data_read8(a)as i8 as i32 as u32,_=>self.load16s(a)}}else if ty==1{self.write16(a,if rd==15{(pc+12)as u16}else{self.r[rd]as u16})}if !pre||op>>21&1!=0{self.r[rn]=self.r[rn].wrapping_add(delta)}if self.r[15]==pc+8{self.r[15]=pc+4}else if load&&rd==15{self.cycles+=1;self.r[15]&=!3}return}
         if op&0x0e00_0010==0x0600_0010{self.undefined_exception(pc+4);return}
         match (op>>25)&7 {
             5=>{let mut d=((op&0x00ff_ffff)<<2)as i32;if d&0x0200_0000!=0{d|=!0x03ff_ffff}self.cycles+=1;if op>>24&1!=0{self.r[14]=pc+4}self.r[15]=(pc.wrapping_add(8) as i32).wrapping_add(d)as u32;}
-            4=>{let rn=((op>>16)&15)as usize;let mut list=op&0xffff;let empty=list==0;if empty{list=0x8000}let up=op>>23&1!=0;let pre=op>>24&1!=0;let load=op>>20&1!=0;let user=op>>22&1!=0&&(!load||list&0x8000==0);let fiq=Self::mode_bank(self.cpsr)==1;let count=if empty{16}else{list.count_ones()};let base=self.r[rn];let newbase=if up{base.wrapping_add(4*count)}else{base.wrapping_sub(4*count)};let first=list.trailing_zeros();let mut addr=if up{base.wrapping_add(if pre{4}else{0})}else{base.wrapping_sub(4*count).wrapping_add(if pre{0}else{4})};let mut seq=false;for i in 0..16{if list>>i&1!=0{self.cycles+=self.data_cycles_seq(addr,true,seq);seq=true;if load{let v=self.data_read32(addr&!3);if user{match i{8..=12 if fiq=>self.usr_r8_12[i as usize-8]=v,13=>self.bank_sp[0]=v,14=>self.bank_lr[0]=v,_=>self.r[i as usize]=v}}else{self.r[i as usize]=v}}else{let v=if i as usize==rn&&op>>21&1!=0&&i!=first{newbase}else if i==15{pc+12}else if user{match i{8..=12 if fiq=>self.usr_r8_12[i as usize-8],13=>self.bank_sp[0],14=>self.bank_lr[0],_=>self.r[i as usize]}}else{self.r[i as usize]};self.write32(addr,v)}addr=addr.wrapping_add(4)}}if load{self.cycles+=1}if op>>21&1!=0&&!user&&!(load&&list>>rn&1!=0){self.r[rn]=newbase}}
-            2|3=>{let rn=((op>>16)&15)as usize;let rd=((op>>12)&15)as usize;let mut off=if op>>25&1!=0{self.operand2(op&0xfff)}else{op&0xfff};if op>>23&1==0{off=(!off).wrapping_add(1)}let pre=op>>24&1!=0;let addr=if pre{self.r[rn].wrapping_add(off)}else{self.r[rn]};let load=op>>20&1!=0;let byte=op>>22&1!=0;self.cycles+=self.data_cycles(addr,!byte)+if load{1}else{0};if load{self.r[rd]=if byte{self.data_read8(addr)as u32}else{self.data_read32(addr)}}else if byte{self.write8(addr,if rd==15{(pc+12)as u8}else{self.r[rd]as u8})}else{self.write32(addr,if rd==15{pc+12}else{self.r[rd]})}if !pre||op>>21&1!=0{self.r[rn]=self.r[rn].wrapping_add(off)}}
-            0|1=>{if op&0x0200_0010==0x10{self.cycles+=1}let code=(op>>21)&15;let rn=self.r[((op>>16)&15)as usize];let rd=((op>>12)&15)as usize;let(b,shc)=self.operand2_c(op);let ci=(self.cpsr>>29)&1;let res=match code{0=>rn&b,1=>rn^b,2=>rn.wrapping_sub(b),3=>b.wrapping_sub(rn),4=>rn.wrapping_add(b),5=>rn.wrapping_add(b).wrapping_add(ci),6=>rn.wrapping_sub(b).wrapping_sub(1-ci),7=>b.wrapping_sub(rn).wrapping_sub(1-ci),8=>rn&b,9=>rn^b,10=>rn.wrapping_sub(b),11=>rn.wrapping_add(b),12=>rn|b,13=>b,14=>rn&!b,_=>!b};let flags=op>>20&1!=0||matches!(code,8..=11);if !matches!(code,8..=11){self.r[rd]=res}if flags{match code{2|10=>self.set_sub_flags(rn,b,res),3=>self.set_sub_flags(b,rn,res),4|11=>self.set_add_flags(rn,b,res),5=>self.set_adc_flags(rn,b,ci,res),6=>self.set_sbc_flags(rn,b,1-ci,res),7=>self.set_sbc_flags(b,rn,1-ci,res),_=>{self.set_nz(res);if let Some(c)=shc{self.set_c(c)}}}}}
+            4=>{let rn=((op>>16)&15)as usize;let mut list=op&0xffff;let empty=list==0;if empty{list=0x8000}let up=op>>23&1!=0;let pre=op>>24&1!=0;let load=op>>20&1!=0;let user=op>>22&1!=0&&(!load||list&0x8000==0);let fiq=Self::mode_bank(self.cpsr)==1;let count=if empty{16}else{list.count_ones()};let base=self.r[rn];let newbase=if up{base.wrapping_add(4*count)}else{base.wrapping_sub(4*count)};let first=list.trailing_zeros();let mut addr=if up{base.wrapping_add(if pre{4}else{0})}else{base.wrapping_sub(4*count).wrapping_add(if pre{0}else{4})};let mut seq=false;for i in 0..16{if list>>i&1!=0{self.cycles+=self.data_cycles_seq(addr,true,seq);seq=true;if load{let v=self.data_read32(addr&!3);if user{match i{8..=12 if fiq=>self.usr_r8_12[i as usize-8]=v,13=>self.bank_sp[0]=v,14=>self.bank_lr[0]=v,_=>self.r[i as usize]=v}}else{self.r[i as usize]=v}}else{let v=if i as usize==rn&&op>>21&1!=0&&i!=first{newbase}else if i==15{pc+12}else if user{match i{8..=12 if fiq=>self.usr_r8_12[i as usize-8],13=>self.bank_sp[0],14=>self.bank_lr[0],_=>self.r[i as usize]}}else{self.r[i as usize]};self.write32(addr,v)}addr=addr.wrapping_add(4)}}if load{self.cycles+=1+if list&0x8000!=0{1}else{0}}if op>>21&1!=0&&!user&&!(load&&list>>rn&1!=0){self.r[rn]=newbase}}
+            2|3=>{let rn=((op>>16)&15)as usize;let rd=((op>>12)&15)as usize;let mut off=if op>>25&1!=0{self.operand2(op&0xfff)}else{op&0xfff};if op>>23&1==0{off=(!off).wrapping_add(1)}let pre=op>>24&1!=0;let addr=if pre{self.r[rn].wrapping_add(off)}else{self.r[rn]};let load=op>>20&1!=0;let byte=op>>22&1!=0;self.cycles+=self.data_cycles(addr,!byte)+if load{1}else{0};if load{self.r[rd]=if byte{self.data_read8(addr)as u32}else{self.data_read32(addr)};if rd==15{self.cycles+=1}}else if byte{self.write8(addr,if rd==15{(pc+12)as u8}else{self.r[rd]as u8})}else{self.write32(addr,if rd==15{pc+12}else{self.r[rd]})}if !pre||op>>21&1!=0{self.r[rn]=self.r[rn].wrapping_add(off)}}
+            0|1=>{if op&0x0200_0010==0x10{self.cycles+=1}let code=(op>>21)&15;let rn=self.r[((op>>16)&15)as usize];let rd=((op>>12)&15)as usize;let(b,shc)=self.operand2_c(op);let ci=(self.cpsr>>29)&1;let res=match code{0=>rn&b,1=>rn^b,2=>rn.wrapping_sub(b),3=>b.wrapping_sub(rn),4=>rn.wrapping_add(b),5=>rn.wrapping_add(b).wrapping_add(ci),6=>rn.wrapping_sub(b).wrapping_sub(1-ci),7=>b.wrapping_sub(rn).wrapping_sub(1-ci),8=>rn&b,9=>rn^b,10=>rn.wrapping_sub(b),11=>rn.wrapping_add(b),12=>rn|b,13=>b,14=>rn&!b,_=>!b};let flags=op>>20&1!=0||matches!(code,8..=11);if !matches!(code,8..=11){self.r[rd]=res;if rd==15{self.cycles+=1}}if flags{match code{2|10=>self.set_sub_flags(rn,b,res),3=>self.set_sub_flags(b,rn,res),4|11=>self.set_add_flags(rn,b,res),5=>self.set_adc_flags(rn,b,ci,res),6=>self.set_sbc_flags(rn,b,1-ci,res),7=>self.set_sbc_flags(b,rn,1-ci,res),_=>{self.set_nz(res);if let Some(c)=shc{self.set_c(c)}}}}}
             _=>self.undefined_exception(pc+4)
         } if((op>>25)&7)<=1&&op>>20&1!=0&&(op>>12)&15==15||((op>>25)&7)==4&&op>>22&1!=0&&op>>20&1!=0&&(op&0xffff==0||op&0x8000!=0){let bank=Self::mode_bank(self.cpsr);let saved=self.spsr[bank];self.set_cpsr_masked(saved,u32::MAX)}if (op>>25)&7!=5&&self.r[15]==pc.wrapping_add(8){self.r[15]=pc.wrapping_add(4)}self.r[15]&=if self.cpsr&0x20!=0{!1}else{!3};
     }
     fn step_thumb(&mut self, op:u16) {
         let pc=self.r[15]; self.r[15]=pc+4;let mut wrote_pc=false;
         if op&0xf800==0xe800||op&0xff00==0xbe00{self.undefined_exception(pc+2);return}
+        if op&0xf000==0xb000&&!matches!(op&0xff00,0xb000|0xb400|0xb500|0xbc00|0xbd00){self.undefined_exception(pc+2);return}
         if op&0xe000==0 { // shifts and add/subtract
             let rd=(op&7)as usize; let rs=((op>>3)&7)as usize;
             if op&0x1800!=0x1800 { let kind=(op>>11)&3; let n=((op>>6)&31)as u32; let a=self.r[rs];
@@ -225,7 +226,7 @@ impl Gba {
             6=>{let borrow=1-((self.cpsr>>29)&1);let bb=b.wrapping_add(borrow);let r=a.wrapping_sub(bb);self.r[rd]=r;self.set_sbc_flags(a,b,borrow,r)},
             7=>{self.cycles+=1;let n=b&31;let r=a.rotate_right(n);self.r[rd]=r;self.set_nz(r);if b&255!=0{self.set_c(r>>31!=0)}},
             8=>self.set_nz(a&b),9=>{let r=0u32.wrapping_sub(b);self.r[rd]=r;self.set_sub_flags(0,b,r)},10=>{let r=a.wrapping_sub(b);self.set_sub_flags(a,b,r)},11=>{let r=a.wrapping_add(b);self.set_add_flags(a,b,r)},
-            12=>{self.r[rd]=a|b;self.set_nz(self.r[rd])},13=>{self.cycles+=Self::mul_cycles(b);self.r[rd]=a.wrapping_mul(b);self.set_nz(self.r[rd])},14=>{self.r[rd]=a&!b;self.set_nz(self.r[rd])},15=>{self.r[rd]=!b;self.set_nz(self.r[rd])},_=>{}}
+            12=>{self.r[rd]=a|b;self.set_nz(self.r[rd])},13=>{self.cycles+=Self::mul_cycles(a);self.r[rd]=a.wrapping_mul(b);self.set_nz(self.r[rd])},14=>{self.r[rd]=a&!b;self.set_nz(self.r[rd])},15=>{self.r[rd]=!b;self.set_nz(self.r[rd])},_=>{}}
         } else if op&0xfc00==0x4400 {let rs=((op>>3)&15)as usize;let rd=((op&7)|((op>>4)&8))as usize;match(op>>8)&3{0=>{self.r[rd]=self.r[rd].wrapping_add(self.r[rs]);if rd==15{self.cycles+=1;self.r[15]&=!1;wrote_pc=true}},1=>{let r=self.r[rd].wrapping_sub(self.r[rs]);self.set_sub_flags(self.r[rd],self.r[rs],r)},2=>{self.r[rd]=self.r[rs];if rd==15{self.cycles+=1;self.r[15]&=!1;wrote_pc=true}},_=>if op&0x80!=0{self.undefined_exception(pc+2);wrote_pc=true}else{let x=self.r[rs];self.cycles+=1;self.cpsr=(self.cpsr&!0x20)|((x&1)<<5);self.r[15]=x&if x&1!=0{!1}else{!3};wrote_pc=true}}
         } else if op&0xf800==0x4800 {let rd=((op>>8)&7)as usize;let a=((pc+4)&!3)+((op&255)as u32)*4;self.cycles+=self.data_cycles(a,true)+1;self.r[rd]=self.data_read32(a)
         } else if op&0xf000==0x5000 {let rd=(op&7)as usize;let rb=((op>>3)&7)as usize;let ro=((op>>6)&7)as usize;let a=self.r[rb].wrapping_add(self.r[ro]);let ty=(op>>9)&7;self.cycles+=self.data_cycles(a,matches!(ty,0|4))+if ty>=3{1}else{0};match ty{0=>self.write32(a,self.r[rd]),1=>self.write16(a,self.r[rd]as u16),2=>self.write8(a,self.r[rd]as u8),3=>self.r[rd]=self.data_read8(a)as i8 as i32 as u32,4=>self.r[rd]=self.data_read32(a),5=>self.r[rd]=self.load16(a),6=>self.r[rd]=self.data_read8(a)as u32,_=>self.r[rd]=self.load16s(a)}
@@ -233,9 +234,9 @@ impl Gba {
         } else if op&0xf000==0x8000 {let rd=(op&7)as usize;let rb=((op>>3)&7)as usize;let a=self.r[rb]+(((op>>6)&31)as u32)*2;let load=op&0x0800!=0;self.cycles+=self.data_cycles(a,false)+if load{1}else{0};if load{self.r[rd]=self.load16(a)}else{self.write16(a,self.r[rd]as u16)}
         } else if op&0xf000==0x9000 {let rd=((op>>8)&7)as usize;let a=self.r[13]+((op&255)as u32)*4;let load=op&0x0800!=0;self.cycles+=self.data_cycles(a,true)+if load{1}else{0};if load{self.r[rd]=self.data_read32(a)}else{self.write32(a,self.r[rd])}
         } else if op&0xf000==0xa000 {let rd=((op>>8)&7)as usize;self.r[rd]=if op&0x0800!=0{self.r[13]}else{(pc+4)&!3}+((op&255)as u32)*4
-        } else if op&0xf600==0xb400 {let pop=op&0x0800!=0;let extra=op&0x0100!=0;let list=op&255;if list==0&&!extra{if pop{self.r[15]=self.data_read32(self.r[13]&!3)&!1;self.r[13]=self.r[13].wrapping_add(0x40);wrote_pc=true}else{self.r[13]=self.r[13].wrapping_sub(0x40);self.write32(self.r[13],pc+4)}}else if pop{for i in 0..8{if list>>i&1!=0{self.r[i]=self.data_read32(self.r[13]&!3);self.r[13]+=4}}if extra{self.r[15]=self.data_read32(self.r[13]&!3)&!1;self.r[13]+=4;wrote_pc=true}}else{let new_sp=self.r[13].wrapping_sub((list.count_ones()+extra as u32)*4);let mut a=new_sp;for i in 0..8{if list>>i&1!=0{self.write32(a,self.r[i]);a+=4}}if extra{self.write32(a,self.r[14])}self.r[13]=new_sp}
+        } else if op&0xf600==0xb400 {let pop=op&0x0800!=0;let extra=op&0x0100!=0;let list=op&255;if list==0&&!extra{if pop{self.r[15]=self.data_read32(self.r[13]&!3)&!1;self.r[13]=self.r[13].wrapping_add(0x40);self.cycles+=1;wrote_pc=true}else{self.r[13]=self.r[13].wrapping_sub(0x40);self.write32(self.r[13],pc+4)}}else if pop{for i in 0..8{if list>>i&1!=0{self.r[i]=self.data_read32(self.r[13]&!3);self.r[13]+=4}}if extra{self.r[15]=self.data_read32(self.r[13]&!3)&!1;self.r[13]+=4;self.cycles+=1;wrote_pc=true}}else{let new_sp=self.r[13].wrapping_sub((list.count_ones()+extra as u32)*4);let mut a=new_sp;for i in 0..8{if list>>i&1!=0{self.write32(a,self.r[i]);a+=4}}if extra{self.write32(a,self.r[14])}self.r[13]=new_sp}
         } else if op&0xff00==0xb000 {let d=((op&127)as u32)*4;if op&0x80!=0{self.r[13]-=d}else{self.r[13]+=d}
-        } else if op&0xf000==0xc000 {let rb=((op>>8)&7)as usize;let list=op&255;let load=op&0x0800!=0;let mut a=self.r[rb];let newbase=a.wrapping_add(list.count_ones()*4);let first=list.trailing_zeros()as usize;if list==0{if load{self.r[15]=self.data_read32(a&!3)&!1;wrote_pc=true}else{self.write32(a,pc+4)}self.r[rb]=a.wrapping_add(0x40)}else{for i in 0..8{if list>>i&1!=0{if load{self.r[i]=self.data_read32(a&!3)}else{self.write32(a,if i==rb&&i!=first{newbase}else{self.r[i]})}a+=4}}if !load||list>>rb&1==0{self.r[rb]=a}}
+        } else if op&0xf000==0xc000 {let rb=((op>>8)&7)as usize;let list=op&255;let load=op&0x0800!=0;let mut a=self.r[rb];let newbase=a.wrapping_add(list.count_ones()*4);let first=list.trailing_zeros()as usize;if list==0{if load{self.r[15]=self.data_read32(a&!3)&!1;self.cycles+=1;wrote_pc=true}else{self.write32(a,pc+4)}self.r[rb]=a.wrapping_add(0x40)}else{for i in 0..8{if list>>i&1!=0{if load{self.r[i]=self.data_read32(a&!3)}else{self.write32(a,if i==rb&&i!=first{newbase}else{self.r[i]})}a+=4}}if !load||list>>rb&1==0{self.r[rb]=a}}
         } else if op&0xf000==0xd000 {let c=((op>>8)&15)as u32;if c==15{self.swi((op&255)as u8);if self.swi_jump{wrote_pc=true}}else if c==14{self.undefined_exception(pc+2);wrote_pc=true}else if self.cond(c){self.cycles+=1;self.r[15]=(pc+4).wrapping_add(((op as i8 as i32)*2)as u32);wrote_pc=true}
         } else if op&0xf800==0xe000 {let d=(((op&0x7ff)as i16)<<5>>4)as i32;self.cycles+=1;self.r[15]=(pc+4).wrapping_add(d as u32);wrote_pc=true
         } else if op&0xf800==0xf000 {self.r[14]=(pc+4).wrapping_add(((((op&0x7ff)as i16)<<5>>5)as i32 as u32)<<12)
@@ -1213,6 +1214,14 @@ mod tests {
         assert_eq!(run(0xe0c1_0392),2,"SMULL may early-terminate an all-sign-bit multiplier");
     }
 
+    #[test]
+    fn thumb_multiply_timing_uses_incoming_destination_operand() {
+        let mut g=Gba::new();g.r[0]=0x100;g.r[1]=0x0100_0000;g.r[15]=0x0300_0000;
+        g.step_thumb(0x4348); // MULS r0,r1: ARM encoding uses old r0 as timing operand Rs
+        assert_eq!(g.r[0],0);
+        assert_eq!(g.cycles,2);
+    }
+
 
     #[test]
     fn block_loads_force_alignment_instead_of_rotating() {
@@ -1265,6 +1274,30 @@ mod tests {
         g.r[15]=0x0800_0000;g.r[0]=0x0300_0002;g.cpsr|=0x20;
         g.step_thumb(0x4700);
         assert_eq!(g.r[15],0x0300_0000);assert_eq!(g.cpsr&0x20,0);
+    }
+
+    #[test]
+    fn taken_branches_charge_the_pipeline_refill_sequential_cycle() {
+        let mut arm=Gba::new();arm.r[15]=0x0300_0000;
+        arm.step_arm(0xea00_0000);
+        assert_eq!(arm.cycles,1);
+        let mut skipped=Gba::new();skipped.r[15]=0x0300_0000;
+        skipped.step_arm(0x0a00_0000);
+        assert_eq!(skipped.cycles,0,"a failed condition has no pipeline refill");
+
+        let mut thumb=Gba::new();thumb.cpsr|=0x20;thumb.r[15]=0x0300_0000;
+        thumb.step_thumb(0xe000);
+        assert_eq!(thumb.cycles,1);
+        let mut bx=Gba::new();bx.cpsr|=0x20;bx.r[0]=0x0300_0101;bx.r[15]=0x0300_0000;
+        bx.step_thumb(0x4700);
+        assert_eq!(bx.cycles,1);
+
+        let mut ldr=Gba::new();ldr.r[0]=0x0300_0100;ldr.r[15]=0x0300_0000;ldr.write32(ldr.r[0],0x0300_0200);
+        ldr.step_arm(0xe590_f000);
+        assert_eq!(ldr.cycles,3,"LDR PC includes data, internal, and refill cycles before the next non-sequential fetch");
+        let mut alu=Gba::new();alu.r[0]=0x0300_0200;alu.r[15]=0x0300_0000;
+        alu.step_arm(0xe1a0_f000);
+        assert_eq!(alu.cycles,1);
     }
 
     #[test]
@@ -1372,6 +1405,18 @@ mod tests {
             assert_eq!(g.spsr[5],0x4000_003f);assert_eq!(g.r[13],0x0300_7f80);
             assert_eq!(g.r[14],0x0800_0902);assert_eq!(g.r[15],4);
         }
+    }
+
+    #[test]
+    fn thumb_armv6_miscellaneous_encodings_are_undefined_on_arm7tdmi() {
+        for op in [0xb100,0xb200,0xb660,0xb800,0xba00,0xbf00] { // CBZ, SXTH, CPS, reserved, REV, hint/IT
+            let mut g=Gba::new();g.cpsr=0x2000_003f;g.r[15]=0x0800_0980;g.bank_sp[5]=0x0300_7f80;
+            g.step_thumb(op);
+            assert_eq!(g.spsr[5],0x2000_003f);assert_eq!(g.r[14],0x0800_0982);assert_eq!(g.r[15],4);
+        }
+        let mut valid=Gba::new();valid.cpsr=0x3f;valid.r[13]=0x0300_0100;valid.r[15]=0x0800_0980;
+        valid.step_thumb(0xb081);
+        assert_eq!(valid.r[13],0x0300_00fc);assert_eq!(valid.r[15],0x0800_0982);
     }
 
     #[test]
