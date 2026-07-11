@@ -200,6 +200,7 @@ impl Gba {
         if op&0x0fc0_00f0==0x0000_0090{let rd=((op>>16)&15)as usize;let rn=((op>>12)&15)as usize;let rs=((op>>8)&15)as usize;let rm=(op&15)as usize;self.cycles+=Self::mul_cycles(self.r[rs])+if op>>21&1!=0{1}else{0};let mut v=self.r[rm].wrapping_mul(self.r[rs]);if op>>21&1!=0{v=v.wrapping_add(self.r[rn])}self.r[rd]=v;if op>>20&1!=0{self.set_nz(v)}if self.r[15]==pc+8{self.r[15]=pc+4}return}
         if op&0x0e00_0090==0x0000_0090{let rn=((op>>16)&15)as usize;let rd=((op>>12)&15)as usize;let pre=op>>24&1!=0;let up=op>>23&1!=0;let imm=op>>22&1!=0;let load=op>>20&1!=0;let ty=(op>>5)&3;if !load&&ty>=2||load&&ty==0{self.undefined_exception(pc+4);return}let off=if imm{((op>>8)&15)*16+(op&15)}else{self.r[(op&15)as usize]};let delta=if up{off}else{0u32.wrapping_sub(off)};let a=if pre{self.r[rn].wrapping_add(delta)}else{self.r[rn]};self.cycles+=self.data_cycles(a,false)+if load{1}else{0};if load{self.r[rd]=match ty{1=>self.load16(a),2=>self.data_read8(a)as i8 as i32 as u32,_=>self.load16s(a)}}else if ty==1{self.write16(a,if rd==15{(pc+12)as u16}else{self.r[rd]as u16})}if !pre||op>>21&1!=0{self.r[rn]=self.r[rn].wrapping_add(delta)}if self.r[15]==pc+8{self.r[15]=pc+4}else if load&&rd==15{self.cycles+=1;self.r[15]&=!3}return}
         if op&0x0e00_0010==0x0600_0010{self.undefined_exception(pc+4);return}
+        if (op>>25)&7<=1&&matches!((op>>21)&15,8..=11)&&op&0x0010_0000==0{self.undefined_exception(pc+4);return}
         match (op>>25)&7 {
             5=>{let mut d=((op&0x00ff_ffff)<<2)as i32;if d&0x0200_0000!=0{d|=!0x03ff_ffff}self.cycles+=1;if op>>24&1!=0{self.r[14]=pc+4}self.r[15]=(pc.wrapping_add(8) as i32).wrapping_add(d)as u32;}
             4=>{let rn=((op>>16)&15)as usize;let mut list=op&0xffff;let empty=list==0;if empty{list=0x8000}let up=op>>23&1!=0;let pre=op>>24&1!=0;let load=op>>20&1!=0;let user=op>>22&1!=0&&(!load||list&0x8000==0);let fiq=Self::mode_bank(self.cpsr)==1;let count=if empty{16}else{list.count_ones()};let base=self.r[rn];let newbase=if up{base.wrapping_add(4*count)}else{base.wrapping_sub(4*count)};let first=list.trailing_zeros();let mut addr=if up{base.wrapping_add(if pre{4}else{0})}else{base.wrapping_sub(4*count).wrapping_add(if pre{0}else{4})};let mut seq=false;for i in 0..16{if list>>i&1!=0{self.cycles+=self.data_cycles_seq(addr,true,seq);seq=true;if load{let v=self.data_read32(addr&!3);if user{match i{8..=12 if fiq=>self.usr_r8_12[i as usize-8]=v,13=>self.bank_sp[0]=v,14=>self.bank_lr[0]=v,_=>self.r[i as usize]=v}}else{self.r[i as usize]=v}}else{let v=if i as usize==rn&&op>>21&1!=0&&i!=first{newbase}else if i==15{pc+12}else if user{match i{8..=12 if fiq=>self.usr_r8_12[i as usize-8],13=>self.bank_sp[0],14=>self.bank_lr[0],_=>self.r[i as usize]}}else{self.r[i as usize]};self.write32(addr,v)}addr=addr.wrapping_add(4)}}if load{self.cycles+=1+if list&0x8000!=0{1}else{0}}if op>>21&1!=0&&!user&&!(load&&list>>rn&1!=0){self.r[rn]=newbase}}
@@ -1453,6 +1454,17 @@ mod tests {
     }
 
     #[test]
+    fn test_class_alu_encodings_without_s_bit_are_undefined() {
+        for op in [0xe100_0001,0xe120_0001,0xe140_0001,0xe160_0001,0xe300_0001] {
+            let mut g=Gba::new();g.cpsr=0xa000_001f;g.r[0]=0x1234_5678;g.r[1]=0xffff_ffff;
+            g.r[15]=0x0800_0380;g.bank_sp[5]=0x0300_7f80;
+            g.step_arm(op);
+            assert_eq!(g.r[0],0x1234_5678,"reserved test-class opcode {op:08x} must not execute as an ALU operation");
+            assert_eq!(g.spsr[5],0xa000_001f);assert_eq!(g.r[14],0x0800_0384);assert_eq!(g.r[15],4);
+        }
+    }
+
+    #[test]
     fn armv5_doubleword_transfer_is_undefined_on_arm7tdmi() {
         let mut g=Gba::new();g.cpsr=0x0000_001f;g.r[0]=0x0300_0100;g.r[15]=0x0800_0500;g.bank_sp[5]=0x0300_7f80;
         g.step_arm(0xe1e0_00d4); // LDRD r0,[r0,#4]! on ARMv5TE
@@ -2143,8 +2155,10 @@ mod tests {
         assert_eq!(g.fifo_phase,[111,222],"changing only the IRQ bit leaves timer phase intact");
         g.write8(0x0400_0106,0x80);
         assert_eq!(g.fifo_phase,[111,0]);
+        g.cycles=128;assert_eq!(g.timer_value(1),0x0080);
         g.fifo_phase=[333,444];g.write8(0x0400_0106,0x81);
         assert_eq!(g.fifo_phase,[333,0],"prescaler changes restart the selected timer phase");
+        assert_eq!(g.timer_base[1],0x0080,"reclocking materializes the live count before starting the new epoch");
     }
 
     #[test]
