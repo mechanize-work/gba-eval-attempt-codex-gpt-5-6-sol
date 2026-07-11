@@ -1571,7 +1571,7 @@ mod tests {
             g.rom[0xc0..0xc4].copy_from_slice(&0xea00_0000u32.to_le_bytes());
             g.write16(0x0400_0204,wait);g.step();g.cycles
         };
-        assert_eq!(run(0),11,"ARM fetches N+S and refills with another S bus phase");
+        assert_eq!(run(0),11,"ARM fetches N+S and charges the outstanding sequential refill half");
         assert_eq!(run(0x10),9);
     }
 
@@ -1824,7 +1824,7 @@ mod tests {
         assert_eq!(thumb.cycles,8,"five-cycle opcode fetch plus three-cycle sequential refill");
         let mut arm=Gba::new();arm.rom_len=0x1000;arm.cpsr=0x1f;arm.r[15]=0x0800_00c0;
         arm.rom[0xc0..0xc4].copy_from_slice(&0xef00_0000u32.to_le_bytes());arm.step();
-        assert_eq!(arm.cycles,11,"N+S opcode fetch plus the second S pipeline phase");
+        assert_eq!(arm.cycles,11,"N+S opcode fetch plus the outstanding S pipeline half");
     }
 
     #[test]
