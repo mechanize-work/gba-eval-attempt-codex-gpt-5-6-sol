@@ -1484,6 +1484,23 @@ mod tests {
     }
 
     #[test]
+    fn arm_block_transfer_base_in_list_uses_armv4_rules() {
+        let mut first=Gba::new();first.r[1]=0x0300_0101;first.r[2]=0xaaaa_5555;first.r[15]=0x0800_0000;
+        first.step_arm(0xe8a1_0006); // STMIA r1!,{r1,r2}
+        assert_eq!(first.read32(0x0300_0100),0x0300_0101,"first-listed base stores its old value");
+        assert_eq!(first.read32(0x0300_0104),0xaaaa_5555);
+        assert_eq!(first.r[1],0x0300_0109,"writeback retains unaligned low address bits");
+
+        let mut later=Gba::new();later.r[0]=0x1111_2222;later.r[1]=0x0300_0200;later.r[15]=0x0800_0000;
+        later.step_arm(0xe8a1_0003); // STMIA r1!,{r0,r1}
+        assert_eq!(later.read32(0x0300_0204),0x0300_0208,"non-first base stores the updated value on ARMv4");
+
+        let mut load=Gba::new();load.r[1]=0x0300_0301;load.r[15]=0x0800_0000;
+        load.write32(0x0300_0300,0x7777_8888);load.step_arm(0xe8b1_0002); // LDMIA r1!,{r1}
+        assert_eq!(load.r[1],0x7777_8888,"loaded base suppresses ARMv4 writeback");
+    }
+
+    #[test]
     fn unsigned_long_multiply_does_not_sign_compress_multiplier() {
         let run=|op:u32|{let mut g=Gba::new();g.r[2]=7;g.r[3]=u32::MAX;g.r[15]=0x0300_0000;g.step_arm(op);g.cycles};
         assert_eq!(run(0xe081_0392),5,"UMULL counts all four nonzero multiplier bytes");
@@ -1669,6 +1686,35 @@ mod tests {
         assert_eq!(g.cpsr,0xa000_009b);
         assert_eq!(g.spsr[5],0xa000_003f);
         assert_eq!(g.r[13],0x0300_7f80);assert_eq!(g.r[14],0x0800_0102);assert_eq!(g.r[15],4);
+    }
+
+    #[test]
+    fn thumb_high_register_operations_read_pc_at_plus_four() {
+        let mut mov=Gba::new();mov.cpsr=0x3f;mov.r[15]=0x0800_0100;
+        mov.step_thumb(0x4678); // MOV r0,pc
+        assert_eq!(mov.r[0],0x0800_0104);
+        assert_eq!(mov.r[15],0x0800_0102);
+
+        let mut add=Gba::new();add.cpsr=0x3f;add.r[1]=3;add.r[15]=0x0800_0200;
+        add.step_thumb(0x4479); // ADD r1,pc
+        assert_eq!(add.r[1],0x0800_0207);
+
+        let mut cmp=Gba::new();cmp.cpsr=0x3f;cmp.r[2]=0x0800_0284;cmp.r[15]=0x0800_0280;
+        cmp.step_thumb(0x457a); // CMP r2,pc
+        assert_ne!(cmp.cpsr&0x4000_0000,0);
+
+        let mut add_pc=Gba::new();add_pc.cpsr=0x3f;add_pc.r[0]=3;add_pc.r[15]=0x0800_0400;
+        add_pc.step_thumb(0x4487); // ADD pc,r0
+        assert_eq!(add_pc.r[15],0x0800_0406,"PC is read at +4 before the branch target is halfword-aligned");
+
+        let mut mov_pc=Gba::new();mov_pc.cpsr=0x3f;mov_pc.r[0]=0x0800_0503;mov_pc.r[15]=0x0800_0400;
+        mov_pc.step_thumb(0x4687); // MOV pc,r0
+        assert_eq!(mov_pc.r[15],0x0800_0502,"high-register MOV aligns its Thumb branch target");
+
+        let mut bx=Gba::new();bx.cpsr=0x3f;bx.r[15]=0x0800_0302;
+        bx.step_thumb(0x4778); // BX pc
+        assert_eq!(bx.cpsr&0x20,0,"the Thumb PC operand is even and BX enters ARM state");
+        assert_eq!(bx.r[15],0x0800_0304);
     }
 
     #[test]
