@@ -48,7 +48,8 @@ impl Gba {
     fn raw_bios32(a:u32)->u32{let b=(a&!3)as usize;let v=u32::from_le_bytes([*BIOS.get(b).unwrap_or(&0),*BIOS.get(b+1).unwrap_or(&0),*BIOS.get(b+2).unwrap_or(&0),*BIOS.get(b+3).unwrap_or(&0)]);v.rotate_right((a&3)*8)}
     fn is_eeprom_addr(&self,a:u32)->bool{a>>24==0x0d&&(self.rom_len<=0x0100_0000||a&0x00ff_ffff>=0x00ff_ff00)}
     fn cart_fetch_cycles(&self,pc:u32,thumb:bool,seq:bool)->u64{let w=self.read16(0x0400_0204);let region=((pc>>24).saturating_sub(8)/2).min(2);let(n,s)=match region{0=>([4,3,2,8][((w>>2)&3)as usize],if w&0x10!=0{1}else{2}),1=>([4,3,2,8][((w>>5)&3)as usize],if w&0x80!=0{1}else{4}),_=>([4,3,2,8][((w>>8)&3)as usize],if w&0x400!=0{1}else{8})};let seq=seq&&pc&0x1ffff!=0;if thumb{if seq{s}else{n}}else if seq{s*2}else{n+s}}
-    fn data_cycles_seq(&self,a:u32,word:bool,seq:bool)->u64{let a=if word{a&!3}else{a&!1};match a>>24{0x02=>if self.memctl&1!=0||self.memctl&0x20==0{1}else{(16-((self.memctl>>24)&15)as u64)*if word{2}else{1}},0x05|0x06=>if word{2}else{1},0x04|0x07=>1,0x08..=0x0d=>self.cart_fetch_cycles(a,true,seq)+if word{self.cart_fetch_cycles(a+2,true,true)}else{0},0x0e|0x0f=>[4,3,2,8][(self.read16(0x0400_0204)&3)as usize],_=>1}}
+    fn video_bus_busy(&self)->bool{let line=if self.scanline_override!=0xff{self.scanline_override}else{((self.cycles%FRAME_CYCLES)/1232)as u8};self.io[0]&0x80==0&&line<160&&!self.in_hblank&&self.cycles%1232<960}
+    fn data_cycles_seq(&self,a:u32,word:bool,seq:bool)->u64{let a=if word{a&!3}else{a&!1};match a>>24{0x02=>if self.memctl&1!=0||self.memctl&0x20==0{1}else{(16-((self.memctl>>24)&15)as u64)*if word{2}else{1}},0x05|0x06=>(if word{2}else{1})+self.video_bus_busy()as u64,0x04=>1,0x07=>1+self.video_bus_busy()as u64,0x08..=0x0d=>self.cart_fetch_cycles(a,true,seq)+if word{self.cart_fetch_cycles(a+2,true,true)}else{0},0x0e|0x0f=>[4,3,2,8][(self.read16(0x0400_0204)&3)as usize],_=>1}}
     fn data_cycles(&self,a:u32,word:bool)->u64{self.data_cycles_seq(a,word,false)}
     fn update_key_irq(&mut self){let ctl=self.read16(0x0400_0132);if ctl&0x4000==0{return}let selected=ctl&0x03ff;let hit=if ctl&0x8000!=0{self.keys&selected==selected}else{self.keys&selected!=0};if hit{self.io[0x203]|=0x10}}
     fn start_uart_send(&mut self){if self.io[0x129]&0x30!=0x30{return}let fifo=self.io[0x129]&1!=0;if !fifo{self.sio_send&=0x1fff}if self.io[0x128]&0x10==0||self.io[0x129]&4==0{return}if self.sio_end!=0{let queued=self.sio_send>>13;if fifo&&queued<4{let next=queued+1;self.sio_send=(self.sio_send&0x1fff)|(next<<13);if next<4{self.io[0x128]&=!0x10}}return}if self.io[0x128]&4!=0{return}let data=if self.io[0x128]&0x80!=0{8}else{7};let parity=if self.io[0x129]&2!=0{1}else{0};let baud=[1748u64,437,291,146][(self.io[0x128]&3)as usize];self.sio_end=self.cycles+(data+parity+2)*baud;if fifo{self.io[0x128]&=!0x10}}
@@ -257,7 +258,7 @@ impl Gba {
         } else if op&0xf800==0xf800 {let t=self.r[14].wrapping_add(((op&0x7ff)as u32)*2);self.cycles+=1;self.r[14]=(pc+2)|1;self.r[15]=t;wrote_pc=true}
         if !wrote_pc&&self.r[15]==pc+4{self.r[15]=pc+2}
     }
-    fn step(&mut self){self.update_sio();self.update_timers();let pc=self.r[15];let thumb=self.cpsr&0x20!=0;let break_prefetch;let seq=self.last_fetch_thumb==thumb&&pc==self.last_fetch_pc.wrapping_add(if thumb{2}else{4});self.last_fetch_pc=pc;self.last_fetch_thumb=thumb;self.open_bus=if thumb{let region=pc>>24;if region==3{let h=self.read16(pc.wrapping_add(4))as u32;if pc&2==0{h|(self.open_bus&0xffff_0000)}else{(self.open_bus&0xffff)|(h<<16)}}else if region==0||region==7{let(lo,hi)=if pc&2==0{(self.read16(pc.wrapping_add(4)),self.read16(pc.wrapping_add(6)))}else{(self.read16(pc.wrapping_add(2)),self.read16(pc.wrapping_add(4)))};(lo as u32)|((hi as u32)<<16)}else{let h=self.read16(pc.wrapping_add(4))as u32;h|(h<<16)}}else{self.read32(pc.wrapping_add(8))};if thumb{let op=self.read16(pc);break_prefetch=Self::breaks_cart_prefetch(op as u32,true);if pc<0x4000{self.bios_latch=self.open_bus}self.step_thumb(op)}else{let op=self.read32(pc);break_prefetch=Self::breaks_cart_prefetch(op,false);if pc<0x4000{self.bios_latch=self.open_bus}self.step_arm(op)}if break_prefetch&&matches!(pc>>24,0x08..=0x0d)&&self.read16(0x0400_0204)&0x4000==0&&self.r[15]==pc.wrapping_add(if thumb{2}else{4}){self.last_fetch_pc=u32::MAX}self.cycles+=match pc>>24{0x08..=0x0d=>self.cart_fetch_cycles(pc,thumb,seq),0x0e|0x0f=>[4,3,2,8][(self.read16(0x0400_0204)&3)as usize],0x02=>if self.memctl&1!=0||self.memctl&0x20==0{1}else{let w=16-((self.memctl>>24)&15)as u64;if thumb{w}else{w*2}},0x05|0x06=>if thumb{1}else{2},_=>1}}
+    fn step(&mut self){self.update_sio();self.update_timers();let pc=self.r[15];let thumb=self.cpsr&0x20!=0;let break_prefetch;let seq=self.last_fetch_thumb==thumb&&pc==self.last_fetch_pc.wrapping_add(if thumb{2}else{4});self.last_fetch_pc=pc;self.last_fetch_thumb=thumb;self.open_bus=if thumb{let region=pc>>24;if region==3{let h=self.read16(pc.wrapping_add(4))as u32;if pc&2==0{h|(self.open_bus&0xffff_0000)}else{(self.open_bus&0xffff)|(h<<16)}}else if region==0||region==7{let(lo,hi)=if pc&2==0{(self.read16(pc.wrapping_add(4)),self.read16(pc.wrapping_add(6)))}else{(self.read16(pc.wrapping_add(2)),self.read16(pc.wrapping_add(4)))};(lo as u32)|((hi as u32)<<16)}else{let h=self.read16(pc.wrapping_add(4))as u32;h|(h<<16)}}else{self.read32(pc.wrapping_add(8))};if thumb{let op=self.read16(pc);break_prefetch=Self::breaks_cart_prefetch(op as u32,true);if pc<0x4000{self.bios_latch=self.open_bus}self.step_thumb(op)}else{let op=self.read32(pc);break_prefetch=Self::breaks_cart_prefetch(op,false);if pc<0x4000{self.bios_latch=self.open_bus}self.step_arm(op)}if break_prefetch&&matches!(pc>>24,0x08..=0x0d)&&self.read16(0x0400_0204)&0x4000==0&&self.r[15]==pc.wrapping_add(if thumb{2}else{4}){self.last_fetch_pc=u32::MAX}self.cycles+=match pc>>24{0x08..=0x0d=>self.cart_fetch_cycles(pc,thumb,seq),0x0e|0x0f=>[4,3,2,8][(self.read16(0x0400_0204)&3)as usize],0x02=>if self.memctl&1!=0||self.memctl&0x20==0{1}else{let w=16-((self.memctl>>24)&15)as u64;if thumb{w}else{w*2}},0x05|0x06=>(if thumb{1}else{2})+self.video_bus_busy()as u64,0x07=>1+self.video_bus_busy()as u64,_=>1}}
     fn hardware_irq(&mut self){
         self.update_sio();self.update_key_irq();self.update_rtc_irq();
         let pending=self.read16(0x0400_0200)&self.read16(0x0400_0202);
@@ -2033,11 +2034,30 @@ mod tests {
 
     #[test]
     fn word_bus_cycles_distinguish_io_oam_from_video_ram() {
-        let g=Gba::new();
+        let mut g=Gba::new();
+        g.io[0]=0x80;
         assert_eq!(g.data_cycles(0x0400_0000,true),1);
         assert_eq!(g.data_cycles(0x0700_0000,true),1);
         assert_eq!(g.data_cycles(0x0500_0000,true),2);
         assert_eq!(g.data_cycles(0x0600_0000,true),2);
+    }
+
+    #[test]
+    fn active_display_contends_for_video_buses() {
+        let mut g=Gba::new();
+        assert_eq!(g.data_cycles(0x0500_0000,true),3);
+        assert_eq!(g.data_cycles(0x0600_0000,false),2);
+        assert_eq!(g.data_cycles(0x0700_0000,true),2);
+
+        g.cycles=960;
+        assert_eq!(g.data_cycles(0x0500_0000,true),2,"HBlank");
+        assert_eq!(g.data_cycles(0x0700_0000,true),1,"HBlank OAM");
+        g.cycles=0;
+        g.scanline_override=160;
+        assert_eq!(g.data_cycles(0x0600_0000,true),2,"VBlank");
+        g.scanline_override=0xff;
+        g.io[0]=0x80;
+        assert_eq!(g.data_cycles(0x0600_0000,true),2,"forced blank");
     }
 
     #[test]
@@ -2055,11 +2075,23 @@ mod tests {
     #[test]
     fn arm_fetch_from_video_buses_uses_two_halfword_cycles() {
         for base in [0x0500_0000,0x0600_0000] {
-            let mut arm=Gba::new();arm.write32(base,0xe1a0_0000);arm.r[15]=base;
+            let mut arm=Gba::new();arm.io[0]=0x80;arm.write32(base,0xe1a0_0000);arm.r[15]=base;
             arm.step();assert_eq!(arm.cycles,2);
-            let mut thumb=Gba::new();thumb.write16(base,0x46c0);thumb.r[15]=base;thumb.cpsr|=0x20;
+            let mut thumb=Gba::new();thumb.io[0]=0x80;thumb.write16(base,0x46c0);thumb.r[15]=base;thumb.cpsr|=0x20;
             thumb.step();assert_eq!(thumb.cycles,1);
         }
+    }
+
+    #[test]
+    fn active_display_contends_with_instruction_fetches_from_video_buses() {
+        for base in [0x0500_0000,0x0600_0000] {
+            let mut arm=Gba::new();arm.write32(base,0xe1a0_0000);arm.r[15]=base;
+            arm.step();assert_eq!(arm.cycles,3);
+            let mut thumb=Gba::new();thumb.write16(base,0x46c0);thumb.r[15]=base;thumb.cpsr|=0x20;
+            thumb.step();assert_eq!(thumb.cycles,2);
+        }
+        let mut oam=Gba::new();oam.write32(0x0700_0000,0xe1a0_0000);oam.r[15]=0x0700_0000;
+        oam.step();assert_eq!(oam.cycles,2);
     }
 
     #[test]
@@ -2956,6 +2988,7 @@ fn emu()->&'static Mutex<Gba>{EMU.get_or_init(||Mutex::new(Gba::new()))}
 #[no_mangle] pub extern "C" fn emu_audio_samples()->i32{let mut e=emu().lock().unwrap();let n=e.audio_pairs;e.audio_pairs=0;n as i32}
 #[no_mangle] pub extern "C" fn emu_audio_rate()->i32{32768}
 #[no_mangle] pub extern "C" fn emu_debug_pc()->u32{emu().lock().unwrap().r[15]}
+#[no_mangle] pub extern "C" fn emu_debug_cycles()->u64{emu().lock().unwrap().cycles}
 #[no_mangle] pub extern "C" fn emu_debug_io(off:u32)->u32{emu().lock().unwrap().read32(0x0400_0000+(off&0x3fc))}
 #[no_mangle] pub extern "C" fn emu_debug_reg(n:u32)->u32{emu().lock().unwrap().r[(n&15)as usize]}
 #[no_mangle] pub extern "C" fn emu_debug_step(){emu().lock().unwrap().step()}
