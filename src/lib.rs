@@ -160,6 +160,7 @@ impl Gba {
     fn set_adc_flags(&mut self,a:u32,b:u32,c:u32,r:u32){self.set_nz(r);self.set_c(a as u64+b as u64+c as u64>u32::MAX as u64);let s=a as i32 as i64+b as i32 as i64+c as i64;let v=s>i32::MAX as i64||s<i32::MIN as i64;if v{self.cpsr|=1<<28}else{self.cpsr&=!(1<<28)}}
     fn set_sbc_flags(&mut self,a:u32,b:u32,borrow:u32,r:u32){self.set_nz(r);self.set_c(a as u64>=b as u64+borrow as u64);let s=a as i32 as i64-b as i32 as i64-borrow as i64;let v=s>i32::MAX as i64||s<i32::MIN as i64;if v{self.cpsr|=1<<28}else{self.cpsr&=!(1<<28)}}
     fn mul_cycles(v:u32)->u64{if v>>8==0||v>>8==0x00ff_ffff{1}else if v>>16==0||v>>16==0xffff{2}else if v>>24==0||v>>24==0xff{3}else{4}}
+    fn breaks_cart_prefetch(op:u32,thumb:bool)->bool{if thumb{let op=op as u16;if op&0xfc00==0x4000{return matches!((op>>6)&15,2|3|4|7|13)}if op&0xf800==0x4800{return true}if op&0xf000==0x5000{return(op>>9)&7>=3}if op&0xe000==0x6000||op&0xf000==0x8000||op&0xf000==0x9000{return op&0x0800!=0}if op&0xf600==0xb400||op&0xf000==0xc000{return op&0x0800!=0}false}else{if op&0x0f80_00f0==0x0080_0090||op&0x0fb0_0ff0==0x0100_0090||op&0x0fc0_00f0==0x0000_0090{return true}if op&0x0e00_0090==0x0000_0090{return op>>20&1!=0}match(op>>25)&7{4=>op>>20&1!=0,2|3=>op>>20&1!=0,0|1=>op&0x0200_0010==0x10,_=>false}}}
     fn operand2_c(&self,op:u32)->(u32,Option<bool>){if op>>25&1!=0{let n=((op>>8)&15)*2;let v=(op&255).rotate_right(n);return(v,if n==0{None}else{Some(v>>31!=0)})}let reg=op>>4&1!=0;let rm=(op&15)as usize;let a=self.r[rm].wrapping_add(if reg&&rm==15{4}else{0});let ty=(op>>5)&3;let raw=if reg{self.r[((op>>8)&15)as usize]&255}else{(op>>7)&31};if reg&&raw==0{return(a,None)}match ty{0=>if raw==0{(a,None)}else if raw<32{(a<<raw,Some(a>>(32-raw)&1!=0))}else if raw==32{(0,Some(a&1!=0))}else{(0,Some(false))},1=>{let n=if !reg&&raw==0{32}else{raw};if n<32{(a>>n,Some(a>>(n-1)&1!=0))}else if n==32{(0,Some(a>>31!=0))}else{(0,Some(false))}},2=>{let n=if !reg&&raw==0{32}else{raw};if n<32{(((a as i32)>>n)as u32,Some(a>>(n-1)&1!=0))}else{(((a as i32)>>31)as u32,Some(a>>31!=0))}},_=>{if !reg&&raw==0{let c=(self.cpsr>>29)&1;((a>>1)|(c<<31),Some(a&1!=0))}else{let n=raw&31;if n==0{(a,Some(a>>31!=0))}else{let v=a.rotate_right(n);(v,Some(v>>31!=0))}}}}
     }
     fn operand2(&self,op:u32)->u32{self.operand2_c(op).0}
@@ -167,7 +168,7 @@ impl Gba {
         if op&0x0fff_fff0==0x012f_ff10 {let x=self.r[(op&15)as usize];self.cpsr=(self.cpsr&!0x20)|((x&1)<<5);self.r[15]=x&if x&1!=0{!1}else{!3};return}
         if op&0x0f00_0000==0x0f00_0000{self.swi((op&255)as u8);if !self.swi_jump{self.r[15]=pc+4}return}
         if op&0x0fbf_0fff==0x010f_0000{let rd=((op>>12)&15)as usize;let bank=Self::mode_bank(self.cpsr);self.r[rd]=if op&0x0040_0000!=0{self.spsr[bank]}else{self.cpsr};self.r[15]=pc+4;return}
-        if op&0x0fb0_fff0==0x0120_f000||op&0x0fb0_f000==0x0320_f000{let v=if op>>25&1!=0{let x=op&255;x.rotate_right(((op>>8)&15)*2)}else{self.r[(op&15)as usize]};let fields=(op>>16)&15;let mut mask=0;if fields&1!=0{mask|=0xff}if fields&2!=0{mask|=0xff00}if fields&4!=0{mask|=0xff0000}if fields&8!=0{mask|=0xff000000}mask&=0xf000_00ff;if op&0x0040_0000!=0{let bank=Self::mode_bank(self.cpsr);if bank!=0{self.spsr[bank]=(self.spsr[bank]&!mask)|(v&mask)}}else{if self.cpsr&31==0x10{mask&=0xf000_0000}self.set_cpsr_masked(v,mask)}self.r[15]=pc+4;return}
+        if op&0x0fb0_fff0==0x0120_f000||op&0x0fb0_f000==0x0320_f000{let v=if op>>25&1!=0{let x=op&255;x.rotate_right(((op>>8)&15)*2)}else{self.r[(op&15)as usize]};let fields=(op>>16)&15;let mut mask=0;if fields&1!=0{mask|=0xff}if fields&2!=0{mask|=0xff00}if fields&4!=0{mask|=0xff0000}if fields&8!=0{mask|=0xff000000}mask&=0xff00_00ff;if op&0x0040_0000!=0{let bank=Self::mode_bank(self.cpsr);if bank!=0{self.spsr[bank]=(self.spsr[bank]&!mask)|(v&mask)}}else{mask&=!0x20;if self.cpsr&31==0x10{mask&=0xff00_0000}self.set_cpsr_masked(v,mask)}self.r[15]=pc+4;return}
         if op&0x0f80_00f0==0x0080_0090{let rdhi=((op>>16)&15)as usize;let rdlo=((op>>12)&15)as usize;let rs=((op>>8)&15)as usize;let rm=(op&15)as usize;let signed=op>>22&1!=0;self.cycles+=Self::mul_cycles(self.r[rs])+1+if op>>21&1!=0{1}else{0};let mut v=if signed{((self.r[rm]as i32 as i64)*(self.r[rs]as i32 as i64))as u64}else{self.r[rm]as u64*self.r[rs]as u64};if op>>21&1!=0{v=v.wrapping_add(((self.r[rdhi]as u64)<<32)|self.r[rdlo]as u64)}self.r[rdlo]=v as u32;self.r[rdhi]=(v>>32)as u32;if op>>20&1!=0{self.set_nz(self.r[rdhi]);if v==0{self.cpsr|=1<<30}else{self.cpsr&=!(1<<30)}}self.r[15]=pc+4;return}
         if op&0x0fb0_0ff0==0x0100_0090{let rn=((op>>16)&15)as usize;let rd=((op>>12)&15)as usize;let rm=(op&15)as usize;let a=self.r[rn];let word=op&0x0040_0000==0;self.cycles+=self.data_cycles(a,word)*2+1;if !word{let old=self.read8(a);self.write8(a,self.r[rm]as u8);self.r[rd]=old as u32}else{let old=self.read32(a);self.write32(a,self.r[rm]);self.r[rd]=old}self.r[15]=pc+4;return}
         if op&0x0fc0_00f0==0x0000_0090{let rd=((op>>16)&15)as usize;let rn=((op>>12)&15)as usize;let rs=((op>>8)&15)as usize;let rm=(op&15)as usize;self.cycles+=Self::mul_cycles(self.r[rs])+if op>>21&1!=0{1}else{0};let mut v=self.r[rm].wrapping_mul(self.r[rs]);if op>>21&1!=0{v=v.wrapping_add(self.r[rn])}self.r[rd]=v;if op>>20&1!=0{self.set_nz(v)}if self.r[15]==pc+8{self.r[15]=pc+4}return}
@@ -215,7 +216,7 @@ impl Gba {
         } else if op&0xf800==0xf800 {let t=self.r[14].wrapping_add(((op&0x7ff)as u32)*2);self.r[14]=(pc+2)|1;self.r[15]=t;wrote_pc=true}
         if !wrote_pc&&self.r[15]==pc+4{self.r[15]=pc+2}
     }
-    fn step(&mut self){self.update_sio();self.update_timers();let pc=self.r[15];let thumb=self.cpsr&0x20!=0;let seq=self.last_fetch_thumb==thumb&&pc==self.last_fetch_pc.wrapping_add(if thumb{2}else{4});self.last_fetch_pc=pc;self.last_fetch_thumb=thumb;self.open_bus=if thumb{let region=pc>>24;if region==3{let h=self.read16(pc.wrapping_add(4))as u32;if pc&2==0{h|(self.open_bus&0xffff_0000)}else{(self.open_bus&0xffff)|(h<<16)}}else if region==0||region==7{let(lo,hi)=if pc&2==0{(self.read16(pc.wrapping_add(4)),self.read16(pc.wrapping_add(6)))}else{(self.read16(pc.wrapping_add(2)),self.read16(pc.wrapping_add(4)))};(lo as u32)|((hi as u32)<<16)}else{let h=self.read16(pc.wrapping_add(4))as u32;h|(h<<16)}}else{self.read32(pc.wrapping_add(8))};if thumb{let op=self.read16(pc);if pc<0x4000{self.bios_latch=self.open_bus}self.step_thumb(op)}else{let op=self.read32(pc);if pc<0x4000{self.bios_latch=self.open_bus}self.step_arm(op)}self.cycles+=match pc>>24{0x08..=0x0d=>self.cart_fetch_cycles(pc,thumb,seq),0x02=>if self.memctl&1!=0||self.memctl&0x20==0{1}else{let w=16-((self.memctl>>24)&15)as u64;if thumb{w}else{w*2}},_=>1}}
+    fn step(&mut self){self.update_sio();self.update_timers();let pc=self.r[15];let thumb=self.cpsr&0x20!=0;let break_prefetch;let seq=self.last_fetch_thumb==thumb&&pc==self.last_fetch_pc.wrapping_add(if thumb{2}else{4});self.last_fetch_pc=pc;self.last_fetch_thumb=thumb;self.open_bus=if thumb{let region=pc>>24;if region==3{let h=self.read16(pc.wrapping_add(4))as u32;if pc&2==0{h|(self.open_bus&0xffff_0000)}else{(self.open_bus&0xffff)|(h<<16)}}else if region==0||region==7{let(lo,hi)=if pc&2==0{(self.read16(pc.wrapping_add(4)),self.read16(pc.wrapping_add(6)))}else{(self.read16(pc.wrapping_add(2)),self.read16(pc.wrapping_add(4)))};(lo as u32)|((hi as u32)<<16)}else{let h=self.read16(pc.wrapping_add(4))as u32;h|(h<<16)}}else{self.read32(pc.wrapping_add(8))};if thumb{let op=self.read16(pc);break_prefetch=Self::breaks_cart_prefetch(op as u32,true);if pc<0x4000{self.bios_latch=self.open_bus}self.step_thumb(op)}else{let op=self.read32(pc);break_prefetch=Self::breaks_cart_prefetch(op,false);if pc<0x4000{self.bios_latch=self.open_bus}self.step_arm(op)}if break_prefetch&&matches!(pc>>24,0x08..=0x0d)&&self.read16(0x0400_0204)&0x4000==0&&self.r[15]==pc.wrapping_add(if thumb{2}else{4}){self.last_fetch_pc=u32::MAX}self.cycles+=match pc>>24{0x08..=0x0d=>self.cart_fetch_cycles(pc,thumb,seq),0x02=>if self.memctl&1!=0||self.memctl&0x20==0{1}else{let w=16-((self.memctl>>24)&15)as u64;if thumb{w}else{w*2}},_=>1}}
     fn hardware_irq(&mut self){self.update_sio();self.update_key_irq();let pending=self.read16(0x0400_0200)&self.read16(0x0400_0202);let wake=if self.halt_intr{let flags=self.read16(0x0400_0202)&self.halt_mask;if self.halt_stop{flags&self.read16(0x0400_0200)}else{flags}}else{pending};if wake!=0{self.halted=false;self.halt_intr=false;self.halt_stop=false}if pending==0||self.read16(0x0400_0208)&1==0||self.cpsr&0x80!=0{return}let saved_r=self.r;let saved_c=self.cpsr;let saved_sp=self.bank_sp;let saved_lr=self.bank_lr;let saved_usr=self.usr_r8_12;let saved_fiq=self.fiq_r8_12;let pc=self.r[15];self.spsr[2]=self.cpsr;self.set_cpsr_masked((self.cpsr&0x40)|0x92,0xff);self.r[14]=pc+4;self.r[15]=0x18;let mut ok=false;for n in 0..100_000{self.irq_steps=n;self.step();if self.cpsr&31==saved_c&31&&self.r[15]==pc{ok=true;break}}self.irq_pc=self.r[15];if !ok{self.r=saved_r;self.cpsr=saved_c;self.bank_sp=saved_sp;self.bank_lr=saved_lr;self.usr_r8_12=saved_usr;self.fiq_r8_12=saved_fiq}}
     fn vblank_callback(&mut self){if self.read16(0x0400_0200)&1==0||self.read16(0x0400_0208)&1==0||self.read16(0x0400_0004)&8==0{return}self.io[0x202]|=1;self.hardware_irq()}
     fn text_bg_pixel(&self,bg:usize,x:usize,y:usize)->Option<(u16,u16)>{let cnt=self.read16(0x0400_0008+(bg as u32)*2);let mos=self.io16_raw(0x4c);let(mx,my)=if cnt&0x40!=0{(((mos&15)+1)as usize,(((mos>>4)&15)+1)as usize)}else{(1,1)};let sx=(x-x%mx+self.io16_raw(0x10+bg*4)as usize)&511;let sy=(y-y%my+self.io16_raw(0x12+bg*4)as usize)&511;let size=(cnt>>14)&3;let(w,h)=match size{0=>(256,256),1=>(512,256),2=>(256,512),_=>(512,512)};let px=sx%w;let py=sy%h;let block=(px/256)+(py/256)*(w/256);let map=(0x0600_0000+(((cnt>>8)&31)as u32)*0x800+(block as u32)*0x800)+((((py&255)/8)*32+(px&255)/8)as u32)*2;let e=self.read16(map);let mut tx=px&7;let mut ty=py&7;if e&0x400!=0{tx=7-tx}if e&0x800!=0{ty=7-ty}let tile=(e&0x3ff)as u32;let chr=0x0600_0000+(((cnt>>2)&3)as u32)*0x4000;if cnt&0x80!=0{let ix=self.read8(chr+tile*64+(ty*8+tx)as u32)as u16;if ix==0{None}else{Some((self.read16(0x0500_0000+(ix as u32)*2),cnt&3))}}else{let b=self.read8(chr+tile*32+(ty*4+tx/2)as u32);let ix=if tx&1==0{b&15}else{b>>4};if ix==0{None}else{let pal=(e>>12)as u32;Some((self.read16(0x0500_0000+(pal*16+ix as u32)*2),cnt&3))}}}
@@ -978,6 +979,46 @@ mod tests {
         assert_eq!(g.data_cycles(0x0700_0000,true),1);
         assert_eq!(g.data_cycles(0x0500_0000,true),2);
         assert_eq!(g.data_cycles(0x0600_0000,true),2);
+    }
+
+    #[test]
+    fn loads_and_internal_ops_break_disabled_gamepak_prefetch() {
+        assert!(Gba::breaks_cart_prefetch(0x6801,true));
+        assert!(Gba::breaks_cart_prefetch(0x4341,true));
+        assert!(!Gba::breaks_cart_prefetch(0x6001,true));
+        assert!(Gba::breaks_cart_prefetch(0xe590_1000,false));
+        assert!(Gba::breaks_cart_prefetch(0xe000_0190,false));
+        assert!(!Gba::breaks_cart_prefetch(0xe580_1000,false));
+
+        let next_fetch=|prefetch:bool|{
+            let mut g=Gba::new();g.rom_len=0x1000;g.cpsr=0x3f;g.r[15]=0x0800_00c0;g.r[0]=0x0300_0000;
+            g.rom[0xc0..0xc4].copy_from_slice(&[0x01,0x68,0xc0,0x46]);
+            g.last_fetch_pc=0x0800_00be;g.last_fetch_thumb=true;
+            if prefetch{g.write16(0x0400_0204,0x4000)}
+            g.step();let before=g.cycles;g.step();g.cycles-before
+        };
+        assert_eq!(next_fetch(false),4,"disabled prefetch turns the post-load fetch non-sequential");
+        assert_eq!(next_fetch(true),2,"enabled prefetch keeps the following opcode sequential");
+    }
+
+    #[test]
+    fn msr_psr_writes_flags_and_control_but_preserves_reserved_bytes() {
+        let mut g=Gba::new();
+        g.cpsr=0x13;
+        g.spsr[3]=0x0012_3400;
+        g.r[0]=0xa5c3_5a92;
+        g.r[15]=0x0300_0000;
+        g.step_arm(0xe16f_f000); // MSR SPSR_fsxc, r0
+        assert_eq!(g.spsr[3],0xa512_3492);
+
+        g.r[15]=0x0300_0004;
+        g.step_arm(0xe14f_1000); // MRS r1, SPSR
+        assert_eq!(g.r[1],0xa512_3492);
+
+        g.r[0]=0x33;
+        g.r[15]=0x0300_0008;
+        g.step_arm(0xe121_f000); // MSR CPSR_c, r0
+        assert_eq!(g.cpsr&0x3f,0x13,"MSR cannot directly change the T bit");
     }
 
     #[test]
