@@ -218,7 +218,7 @@ impl Gba {
         if op&0x0f80_00f0==0x0080_0090{let rdhi=((op>>16)&15)as usize;let rdlo=((op>>12)&15)as usize;let rs=((op>>8)&15)as usize;let rm=(op&15)as usize;if rdhi==15||rdlo==15||rs==15||rm==15{self.undefined_exception(pc+4);return}let signed=op>>22&1!=0;self.cycles+=Self::mul_long_cycles(self.r[rs],signed)+1+if op>>21&1!=0{1}else{0};let mut v=if signed{((self.r[rm]as i32 as i64)*(self.r[rs]as i32 as i64))as u64}else{self.r[rm]as u64*self.r[rs]as u64};if op>>21&1!=0{v=v.wrapping_add(((self.r[rdhi]as u64)<<32)|self.r[rdlo]as u64)}self.r[rdlo]=v as u32;self.r[rdhi]=(v>>32)as u32;if op>>20&1!=0{self.set_nz(self.r[rdhi]);if v==0{self.cpsr|=1<<30}else{self.cpsr&=!(1<<30)}}self.r[15]=pc+4;return}
         if op&0x0fb0_0ff0==0x0100_0090{let rn=((op>>16)&15)as usize;let rd=((op>>12)&15)as usize;let rm=(op&15)as usize;if rn==15||rd==15||rm==15{self.undefined_exception(pc+4);return}let a=self.r[rn];let word=op&0x0040_0000==0;self.cycles+=self.data_cycles(a,word)*2+1;if !word{let old=self.data_read8(a);self.data_write8(a,self.r[rm]as u8);self.r[rd]=old as u32}else{let old=self.data_read32(a);self.write32(a,self.r[rm]);self.r[rd]=old}self.r[15]=pc+4;return}
         if op&0x0fc0_00f0==0x0000_0090{let rd=((op>>16)&15)as usize;let rn=((op>>12)&15)as usize;let rs=((op>>8)&15)as usize;let rm=(op&15)as usize;if rd==15||rs==15||rm==15||op>>21&1!=0&&rn==15{self.undefined_exception(pc+4);return}self.cycles+=Self::mul_cycles(self.r[rs])+if op>>21&1!=0{1}else{0};let mut v=self.r[rm].wrapping_mul(self.r[rs]);if op>>21&1!=0{v=v.wrapping_add(self.r[rn])}self.r[rd]=v;if op>>20&1!=0{self.set_nz(v)}if self.r[15]==pc+8{self.r[15]=pc+4}return}
-        if op&0x0e00_0090==0x0000_0090{let rn=((op>>16)&15)as usize;let rd=((op>>12)&15)as usize;let pre=op>>24&1!=0;if !pre&&op&0x0020_0000!=0{self.undefined_exception(pc+4);return}let up=op>>23&1!=0;let imm=op>>22&1!=0;if !imm&&(op&0x0f00!=0||op&15==15){self.undefined_exception(pc+4);return}let load=op>>20&1!=0;let ty=(op>>5)&3;if !load&&ty>=2||load&&ty==0{self.undefined_exception(pc+4);return}let off=if imm{((op>>8)&15)*16+(op&15)}else{self.r[(op&15)as usize]};let delta=if up{off}else{0u32.wrapping_sub(off)};let a=if pre{self.r[rn].wrapping_add(delta)}else{self.r[rn]};self.cycles+=self.data_cycles(a,false)+if load{1}else{0};if load{self.r[rd]=match ty{1=>self.load16(a),2=>self.data_read8(a)as i8 as i32 as u32,_=>self.load16s(a)}}else if ty==1{self.write16(a,if rd==15{(pc+12)as u16}else{self.r[rd]as u16})}let wb=(!pre||op>>21&1!=0)&&!(load&&rn==rd);if wb{self.r[rn]=self.r[rn].wrapping_add(delta)}if load&&rd==15{self.r[15]&=!3;self.cycles+=self.arm_refill_cycle(self.r[15])}else if wb&&rn==15{self.cycles+=self.arm_refill_cycle(self.r[15])}else{self.r[15]=pc+4}return}
+        if op&0x0e00_0090==0x0000_0090{let rn=((op>>16)&15)as usize;let rd=((op>>12)&15)as usize;let pre=op>>24&1!=0;if rn==15&&(!pre||op>>21&1!=0)||!pre&&op&0x0020_0000!=0{self.undefined_exception(pc+4);return}let up=op>>23&1!=0;let imm=op>>22&1!=0;if !imm&&(op&0x0f00!=0||op&15==15){self.undefined_exception(pc+4);return}let load=op>>20&1!=0;let ty=(op>>5)&3;if !load&&ty>=2||load&&ty==0{self.undefined_exception(pc+4);return}let off=if imm{((op>>8)&15)*16+(op&15)}else{self.r[(op&15)as usize]};let delta=if up{off}else{0u32.wrapping_sub(off)};let a=if pre{self.r[rn].wrapping_add(delta)}else{self.r[rn]};self.cycles+=self.data_cycles(a,false)+if load{1}else{0};if load{self.r[rd]=match ty{1=>self.load16(a),2=>self.data_read8(a)as i8 as i32 as u32,_=>self.load16s(a)}}else if ty==1{self.write16(a,if rd==15{(pc+12)as u16}else{self.r[rd]as u16})}let wb=(!pre||op>>21&1!=0)&&!(load&&rn==rd);if wb{self.r[rn]=self.r[rn].wrapping_add(delta)}if load&&rd==15{self.r[15]&=!3;self.cycles+=self.arm_refill_cycle(self.r[15])}else{self.r[15]=pc+4}return}
         if op&0x0e00_0010==0x0600_0010{self.undefined_exception(pc+4);return}
         if op&0x0e00_0090==0x0000_0010&&(op>>8)&15==15{self.undefined_exception(pc+4);return}
         if (op>>25)&7<=1&&matches!((op>>21)&15,8..=11)&&op&0x0010_0000==0{self.undefined_exception(pc+4);return}
@@ -282,7 +282,7 @@ impl Gba {
         if waiting{let flags=self.read16(0x0300_7ff8);if flags&wait_mask!=0{self.write16(0x0300_7ff8,flags&!wait_mask)}else{self.halted=true;self.halt_intr=true;self.halt_mask=wait_mask}}
     }
     fn vblank_callback(&mut self){self.hardware_irq();for y in 160..228{self.scanline_override=y;if y!=160&&!self.vcount_write_seen(y)&&self.io[4]&32!=0&&self.io[5]==y{self.io[0x202]|=4;self.hardware_irq()}if self.io[4]&16!=0{self.in_hblank=true;self.io[0x202]|=2;self.hardware_irq();self.in_hblank=false}}self.scanline_override=160}
-    fn text_bg_pixel(&self,bg:usize,x:usize,y:usize)->Option<(u16,u16)>{let cnt=self.read16(0x0400_0008+(bg as u32)*2);let mos=self.io16_raw(0x4c);let(mx,my)=if cnt&0x40!=0{(((mos&15)+1)as usize,(((mos>>4)&15)+1)as usize)}else{(1,1)};let sx=(x-x%mx+self.io16_raw(0x10+bg*4)as usize)&511;let sy=(y-y%my+self.io16_raw(0x12+bg*4)as usize)&511;let size=(cnt>>14)&3;let(w,h)=match size{0=>(256,256),1=>(512,256),2=>(256,512),_=>(512,512)};let px=sx%w;let py=sy%h;let block=(px/256)+(py/256)*(w/256);let map=(0x0600_0000+(((cnt>>8)&31)as u32)*0x800+(block as u32)*0x800)+((((py&255)/8)*32+(px&255)/8)as u32)*2;let e=self.read16(map);let mut tx=px&7;let mut ty=py&7;if e&0x400!=0{tx=7-tx}if e&0x800!=0{ty=7-ty}let tile=(e&0x3ff)as u32;let chr=0x0600_0000+(((cnt>>2)&3)as u32)*0x4000;if cnt&0x80!=0{let a=chr+tile*64+(ty*8+tx)as u32;if a>=0x0601_0000{return None}let ix=self.read8(a)as u16;if ix==0{None}else{Some((self.read16(0x0500_0000+(ix as u32)*2),cnt&3))}}else{let a=chr+tile*32+(ty*4+tx/2)as u32;if a>=0x0601_0000{return None}let b=self.read8(a);let ix=if tx&1==0{b&15}else{b>>4};if ix==0{None}else{let pal=(e>>12)as u32;Some((self.read16(0x0500_0000+(pal*16+ix as u32)*2),cnt&3))}}}
+    fn text_bg_pixel(&self,bg:usize,x:usize,y:usize)->Option<(u16,u16)>{let cnt=self.read16(0x0400_0008+(bg as u32)*2);let mos=self.io16_raw(0x4c);let(mx,my)=if cnt&0x40!=0{(((mos&15)+1)as usize,(((mos>>4)&15)+1)as usize)}else{(1,1)};let sx=(x-x%mx+self.io16_raw(0x10+bg*4)as usize)&511;let sy=(y-y%my+self.io16_raw(0x12+bg*4)as usize)&511;let size=(cnt>>14)&3;let(w,h)=match size{0=>(256,256),1=>(512,256),2=>(256,512),_=>(512,512)};let px=sx%w;let py=sy%h;let block=(px/256)+(py/256)*(w/256);let map=(0x0600_0000+(((cnt>>8)&31)as u32)*0x800+(block as u32)*0x800)+((((py&255)/8)*32+(px&255)/8)as u32)*2;let e=self.read16(map);let mut tx=px&7;let mut ty=py&7;if e&0x400!=0{tx=7-tx}if e&0x800!=0{ty=7-ty}let tile=(e&0x3ff)as u32;let chr=0x0600_0000+(((cnt>>2)&3)as u32)*0x4000;if cnt&0x80!=0{let a=chr+tile*64+(ty*8+tx)as u32;let ix=if a>=0x0601_0000{if (self.io16_raw(0)&0x0f00).count_ones()!=1{return None}if tx&1==0{e as u8}else{(e>>8)as u8}}else{self.read8(a)}as u16;if ix==0{None}else{Some((self.read16(0x0500_0000+(ix as u32)*2),cnt&3))}}else{let a=chr+tile*32+(ty*4+tx/2)as u32;let b=if a>=0x0601_0000{if (self.io16_raw(0)&0x0f00).count_ones()!=1{return None}if tx/2&1==0{e as u8}else{(e>>8)as u8}}else{self.read8(a)};let ix=if tx&1==0{b&15}else{b>>4};if ix==0{None}else{let pal=(e>>12)as u32;Some((self.read16(0x0500_0000+(pal*16+ix as u32)*2),cnt&3))}}}
     fn affine_bg_pixel(&self,bg:usize,x:usize,y:usize)->Option<(u16,u16)>{let cnt=self.read16(0x0400_0008+(bg as u32)*2);let mos=self.io16_raw(0x4c);let(mx,my)=if cnt&0x40!=0{(((mos&15)+1)as usize,(((mos>>4)&15)+1)as usize)}else{(1,1)};let x=x-x%mx;let y=y-y%my;let o=0x20+(bg-2)*0x10;let pa=self.io16_raw(o)as i16 as i32;let pb=self.io16_raw(o+2)as i16 as i32;let pc=self.io16_raw(o+4)as i16 as i32;let pd=self.io16_raw(o+6)as i16 as i32;let sign28=|v:u32|->i32{((v<<4)as i32)>>4};let rx=sign28(self.io32_raw(o+8));let ry=sign28(self.io32_raw(o+12));let mut sx=(rx+pa*x as i32+pb*y as i32)>>8;let mut sy=(ry+pc*x as i32+pd*y as i32)>>8;let size=128i32<<((cnt>>14)&3);if cnt&0x2000!=0{sx=sx.rem_euclid(size);sy=sy.rem_euclid(size)}else if sx<0||sy<0||sx>=size||sy>=size{return None}let map=0x0600_0000+(((cnt>>8)&31)as u32)*0x800+(sy as u32/8)*(size as u32/8)+sx as u32/8;let tile=if map<0x0601_0000{self.read8(map)as u32}else{0};let chr=0x0600_0000+(((cnt>>2)&3)as u32)*0x4000;let ix=self.read8(chr+tile*64+((sy as u32&7)*8)+(sx as u32&7))as u32;if ix==0{None}else{Some((self.read16(0x0500_0000+ix*2),cnt&3))}}
     fn bitmap_bg_pixel(&self,mode:u16,x:usize,y:usize,dc:u16)->Option<(u16,u16)>{let cnt=self.read16(0x0400_000c);let mos=self.io16_raw(0x4c);let(mx,my)=if cnt&0x40!=0{(((mos&15)+1)as usize,(((mos>>4)&15)+1)as usize)}else{(1,1)};let x=x-x%mx;let y=y-y%my;let pa=self.io16_raw(0x20)as i16 as i32;let pb=self.io16_raw(0x22)as i16 as i32;let pc=self.io16_raw(0x24)as i16 as i32;let pd=self.io16_raw(0x26)as i16 as i32;let sign28=|v:u32|->i32{((v<<4)as i32)>>4};let sx=(sign28(self.io32_raw(0x28))+pa*x as i32+pb*y as i32)>>8;let sy=(sign28(self.io32_raw(0x2c))+pc*x as i32+pd*y as i32)>>8;let(w,h)=if mode==5{(160,128)}else{(240,160)};if sx<0||sy<0||sx>=w||sy>=h{return None}let page=if mode!=3&&dc&0x10!=0{0xa000}else{0};let c=if mode==4{let ix=self.read8(0x0600_0000+page+(sy*w+sx)as u32)as u32;if ix==0{return None}self.read16(0x0500_0000+ix*2)}else{self.read16(0x0600_0000+page+((sy*w+sx)*2)as u32)};Some((c,cnt&3))}
     fn obj_limit(&self,y:usize,dc:u16)->usize{let dims=[[(8,8),(16,16),(32,32),(64,64)],[(16,8),(32,8),(32,16),(64,32)],[(8,16),(8,32),(16,32),(32,64)]];let budget=if dc&0x20!=0{954}else{1210};let mut used=0;for n in 0..128{let o=n*8;let a0=u16::from_le_bytes([self.oam[o],self.oam[o+1]]);if a0&0x0300==0x0200||a0&0x0c00==0x0c00{continue}let shape=((a0>>14)&3)as usize;if shape==3{continue}let a1=u16::from_le_bytes([self.oam[o+2],self.oam[o+3]]);let(w,h)=dims[shape][((a1>>14)&3)as usize];let affine=a0&0x0100!=0;let bh=if affine&&a0&0x0200!=0{h*2}else{h};let oy=(a0&0xff)as i32;let sy=if oy+bh>256{oy-256}else{oy};let dy=y as i32-sy;if dy<0||dy>=bh{continue}let bw=if affine&&a0&0x0200!=0{w*2}else{w};let cost=if affine{10+bw*2}else{w};if used+cost>budget{return n}used+=cost}128}
@@ -1056,6 +1056,22 @@ mod tests {
     }
 
     #[test]
+    fn lone_text_bg_invalid_tiles_repeat_their_map_entry() {
+        let mut g=Gba::new();g.write16(0x0400_0000,0x0100);
+        g.write16(0x0400_0008,3<<2); // character base 3
+        g.write16(0x0600_0000,0x0200); // tile 512: repeated bytes 00,02
+        g.write16(0x0500_0004,0x7c00);
+        assert_eq!(g.text_bg_pixel(0,0,0),None);
+        assert_eq!(g.text_bg_pixel(0,2,0),Some((0x7c00,0)),
+            "GBA invalid character data repeats the 16-bit map entry");
+        assert_eq!(g.text_bg_pixel(0,3,0),None);
+
+        g.write16(0x0400_0000,0x0300);
+        assert_eq!(g.text_bg_pixel(0,2,0),None,
+            "the simple striped quirk applies only with one enabled BG");
+    }
+
+    #[test]
     fn dma_internal_pointers_wrap_to_channel_bus_width() {
         let mut g=Gba::new();
         g.write16(0x07ff_fffe,0x55aa);
@@ -1534,13 +1550,16 @@ mod tests {
         assert_eq!(word.r[15],0x0800_000c,"post-index writeback to pc is a branch");
         assert_eq!(word.cycles,word_cycles,"pc writeback pays the target refill");
 
-        let expected=Gba::new();
-        let half_cycles=expected.data_cycles(0x0800_0008,false)+1
-            +expected.arm_refill_cycle(0x0800_000a);
+        let mut literal=Gba::new();literal.r[15]=0x0800_0000;literal.rom_len=16;
+        literal.rom[8..10].copy_from_slice(&0x5678u16.to_le_bytes());
+        literal.step_arm(0xe1df_00b0); // LDRH r0,[pc]
+        assert_eq!(literal.r[0],0x5678,"non-writing pc-relative halfword loads are valid on ARMv4");
+        assert_eq!(literal.r[15],0x0800_0004);
+
         let mut half=Gba::new();half.r[15]=0x0800_0000;
         half.step_arm(0xe0df_00b2); // LDRH r0,[pc],#2
-        assert_eq!(half.r[15],0x0800_000a,"base writeback does not apply load-to-pc alignment");
-        assert_eq!(half.cycles,half_cycles);
+        assert_eq!(half.cpsr&31,0x1b,"writeback to the halfword-transfer pc base is unpredictable");
+        assert_eq!(half.r[15],4);
     }
 
     #[test]
