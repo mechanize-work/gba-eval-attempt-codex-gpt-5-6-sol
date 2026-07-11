@@ -175,6 +175,7 @@ impl Gba {
     fn mode_bank(mode:u32)->usize{match mode&31{0x11=>1,0x12=>2,0x13=>3,0x17=>4,0x1b=>5,_=>0}}
     fn set_cpsr_masked(&mut self,v:u32,mask:u32){let old=Self::mode_bank(self.cpsr);let new=Self::mode_bank((self.cpsr&!mask)|(v&mask));if old!=new{if old==1{self.fiq_r8_12.copy_from_slice(&self.r[8..13]);self.r[8..13].copy_from_slice(&self.usr_r8_12)}else if new==1{self.usr_r8_12.copy_from_slice(&self.r[8..13]);self.r[8..13].copy_from_slice(&self.fiq_r8_12)}self.bank_sp[old]=self.r[13];self.bank_lr[old]=self.r[14];self.r[13]=self.bank_sp[new];self.r[14]=self.bank_lr[new]}self.cpsr=(self.cpsr&!mask)|(v&mask)}
     fn undefined_exception(&mut self,next:u32){let saved=self.cpsr;self.spsr[5]=saved;self.set_cpsr_masked((saved&0x40)|0x9b,0xff);self.r[14]=next;self.r[15]=4}
+    fn swi_exception(&mut self,next:u32){let saved=self.cpsr;self.spsr[3]=saved;self.set_cpsr_masked((saved&0x40)|0x93,0xff);self.r[14]=next;self.r[15]=8}
     fn set_nz(&mut self,v:u32){self.cpsr=(self.cpsr&0x3fff_ffff)|(v&0x8000_0000)|if v==0{1<<30}else{0}}
     fn set_c(&mut self, c: bool) { if c { self.cpsr |= 1<<29 } else { self.cpsr &= !(1<<29) } }
     fn set_add_flags(&mut self, a:u32, b:u32, r:u32) { self.set_nz(r); self.set_c((a as u64+b as u64)>u32::MAX as u64); let v=(!(a^b)&(a^r))>>31!=0; if v{self.cpsr|=1<<28}else{self.cpsr&=!(1<<28)} }
@@ -189,7 +190,7 @@ impl Gba {
     fn operand2(&self,op:u32)->u32{self.operand2_c(op).0}
     fn step_arm(&mut self,op:u32){let pc=self.r[15];self.r[15]=pc.wrapping_add(8);if !self.cond(op>>28){self.r[15]=pc+4;return}
         if op&0x0fff_fff0==0x012f_ff10 {let x=self.r[(op&15)as usize];self.cycles+=1;self.cpsr=(self.cpsr&!0x20)|((x&1)<<5);self.r[15]=x&if x&1!=0{!1}else{!3};return}
-        if op&0x0f00_0000==0x0f00_0000{self.swi(((op>>16)&255)as u8);if !self.swi_jump{self.r[15]=pc+4}return}
+        if op&0x0f00_0000==0x0f00_0000{let n=((op>>16)&255)as u8;if n<0x20{self.swi_exception(pc+4)}else{self.swi(n);if !self.swi_jump{self.r[15]=pc+4}}return}
         if op&0x0fff_0ff0==0x016f_0f10||op&0x0f90_0ff0==0x0100_0050||op&0xfff0_00f0==0xe120_0070||matches!(op&0x0fff_fff0,0x012f_ff20|0x012f_ff30)||op&0x0f90_0090==0x0100_0080||op&0x0ff0_00f0==0x0040_0090||op&0x0f80_0f90==0x0180_0f90{self.undefined_exception(pc+4);return}
         if op&0x0fbf_0fff==0x010f_0000{let rd=((op>>12)&15)as usize;let bank=Self::mode_bank(self.cpsr);self.r[rd]=if op&0x0040_0000!=0{self.spsr[bank]}else{self.cpsr};self.r[15]=pc+4;return}
         if op&0x0fb0_fff0==0x0120_f000||op&0x0fb0_f000==0x0320_f000{let v=if op>>25&1!=0{let x=op&255;x.rotate_right(((op>>8)&15)*2)}else{self.r[(op&15)as usize]};let fields=(op>>16)&15;let mut mask=0;if fields&1!=0{mask|=0xff}if fields&2!=0{mask|=0xff00}if fields&4!=0{mask|=0xff0000}if fields&8!=0{mask|=0xff000000}mask&=0xff00_00ff;if op&0x0040_0000!=0{let bank=Self::mode_bank(self.cpsr);if bank!=0{self.spsr[bank]=(self.spsr[bank]&!mask)|(v&mask)}}else{mask&=!0x20;if self.cpsr&31==0x10{mask&=0xff00_0000}self.set_cpsr_masked(v,mask)}self.r[15]=pc+4;return}
@@ -238,7 +239,7 @@ impl Gba {
         } else if op&0xf600==0xb400 {let pop=op&0x0800!=0;let extra=op&0x0100!=0;let list=op&255;if list==0&&!extra{if pop{self.r[15]=self.data_read32(self.r[13]&!3)&!1;self.r[13]=self.r[13].wrapping_add(0x40);self.cycles+=1;wrote_pc=true}else{self.r[13]=self.r[13].wrapping_sub(0x40);self.write32(self.r[13],pc+4)}}else if pop{for i in 0..8{if list>>i&1!=0{self.r[i]=self.data_read32(self.r[13]&!3);self.r[13]+=4}}if extra{self.r[15]=self.data_read32(self.r[13]&!3)&!1;self.r[13]+=4;self.cycles+=1;wrote_pc=true}}else{let new_sp=self.r[13].wrapping_sub((list.count_ones()+extra as u32)*4);let mut a=new_sp;for i in 0..8{if list>>i&1!=0{self.write32(a,self.r[i]);a+=4}}if extra{self.write32(a,self.r[14])}self.r[13]=new_sp}
         } else if op&0xff00==0xb000 {let d=((op&127)as u32)*4;if op&0x80!=0{self.r[13]-=d}else{self.r[13]+=d}
         } else if op&0xf000==0xc000 {let rb=((op>>8)&7)as usize;let list=op&255;let load=op&0x0800!=0;let mut a=self.r[rb];let newbase=a.wrapping_add(list.count_ones()*4);let first=list.trailing_zeros()as usize;if list==0{if load{self.r[15]=self.data_read32(a&!3)&!1;self.cycles+=1;wrote_pc=true}else{self.write32(a,pc+4)}self.r[rb]=a.wrapping_add(0x40)}else{for i in 0..8{if list>>i&1!=0{if load{self.r[i]=self.data_read32(a&!3)}else{self.write32(a,if i==rb&&i!=first{newbase}else{self.r[i]})}a+=4}}if !load||list>>rb&1==0{self.r[rb]=a}}
-        } else if op&0xf000==0xd000 {let c=((op>>8)&15)as u32;if c==15{self.swi((op&255)as u8);if self.swi_jump{wrote_pc=true}}else if c==14{self.undefined_exception(pc+2);wrote_pc=true}else if self.cond(c){self.cycles+=1;self.r[15]=(pc+4).wrapping_add(((op as i8 as i32)*2)as u32);wrote_pc=true}
+        } else if op&0xf000==0xd000 {let c=((op>>8)&15)as u32;if c==15{let n=(op&255)as u8;if n<0x20{self.swi_exception(pc+2);wrote_pc=true}else{self.swi(n);if self.swi_jump{wrote_pc=true}}}else if c==14{self.undefined_exception(pc+2);wrote_pc=true}else if self.cond(c){self.cycles+=1;self.r[15]=(pc+4).wrapping_add(((op as i8 as i32)*2)as u32);wrote_pc=true}
         } else if op&0xf800==0xe000 {let d=(((op&0x7ff)as i16)<<5>>4)as i32;self.cycles+=1;self.r[15]=(pc+4).wrapping_add(d as u32);wrote_pc=true
         } else if op&0xf800==0xf000 {self.r[14]=(pc+4).wrapping_add(((((op&0x7ff)as i16)<<5>>5)as i32 as u32)<<12)
         } else if op&0xf800==0xf800 {let t=self.r[14].wrapping_add(((op&0x7ff)as u32)*2);self.cycles+=1;self.r[14]=(pc+2)|1;self.r[15]=t;wrote_pc=true}
@@ -262,8 +263,8 @@ impl Gba {
     fn text_bg_pixel(&self,bg:usize,x:usize,y:usize)->Option<(u16,u16)>{let cnt=self.read16(0x0400_0008+(bg as u32)*2);let mos=self.io16_raw(0x4c);let(mx,my)=if cnt&0x40!=0{(((mos&15)+1)as usize,(((mos>>4)&15)+1)as usize)}else{(1,1)};let sx=(x-x%mx+self.io16_raw(0x10+bg*4)as usize)&511;let sy=(y-y%my+self.io16_raw(0x12+bg*4)as usize)&511;let size=(cnt>>14)&3;let(w,h)=match size{0=>(256,256),1=>(512,256),2=>(256,512),_=>(512,512)};let px=sx%w;let py=sy%h;let block=(px/256)+(py/256)*(w/256);let map=(0x0600_0000+(((cnt>>8)&31)as u32)*0x800+(block as u32)*0x800)+((((py&255)/8)*32+(px&255)/8)as u32)*2;let e=self.read16(map);let mut tx=px&7;let mut ty=py&7;if e&0x400!=0{tx=7-tx}if e&0x800!=0{ty=7-ty}let tile=(e&0x3ff)as u32;let chr=0x0600_0000+(((cnt>>2)&3)as u32)*0x4000;if cnt&0x80!=0{let a=chr+tile*64+(ty*8+tx)as u32;if a>=0x0601_0000{return None}let ix=self.read8(a)as u16;if ix==0{None}else{Some((self.read16(0x0500_0000+(ix as u32)*2),cnt&3))}}else{let a=chr+tile*32+(ty*4+tx/2)as u32;if a>=0x0601_0000{return None}let b=self.read8(a);let ix=if tx&1==0{b&15}else{b>>4};if ix==0{None}else{let pal=(e>>12)as u32;Some((self.read16(0x0500_0000+(pal*16+ix as u32)*2),cnt&3))}}}
     fn affine_bg_pixel(&self,bg:usize,x:usize,y:usize)->Option<(u16,u16)>{let cnt=self.read16(0x0400_0008+(bg as u32)*2);let mos=self.io16_raw(0x4c);let(mx,my)=if cnt&0x40!=0{(((mos&15)+1)as usize,(((mos>>4)&15)+1)as usize)}else{(1,1)};let x=x-x%mx;let y=y-y%my;let o=0x20+(bg-2)*0x10;let pa=self.io16_raw(o)as i16 as i32;let pb=self.io16_raw(o+2)as i16 as i32;let pc=self.io16_raw(o+4)as i16 as i32;let pd=self.io16_raw(o+6)as i16 as i32;let sign28=|v:u32|->i32{((v<<4)as i32)>>4};let rx=sign28(self.io32_raw(o+8));let ry=sign28(self.io32_raw(o+12));let mut sx=(rx+pa*x as i32+pb*y as i32)>>8;let mut sy=(ry+pc*x as i32+pd*y as i32)>>8;let size=128i32<<((cnt>>14)&3);if cnt&0x2000!=0{sx=sx.rem_euclid(size);sy=sy.rem_euclid(size)}else if sx<0||sy<0||sx>=size||sy>=size{return None}let map=0x0600_0000+(((cnt>>8)&31)as u32)*0x800+(sy as u32/8)*(size as u32/8)+sx as u32/8;let tile=if map<0x0601_0000{self.read8(map)as u32}else{0};let chr=0x0600_0000+(((cnt>>2)&3)as u32)*0x4000;let ix=self.read8(chr+tile*64+((sy as u32&7)*8)+(sx as u32&7))as u32;if ix==0{None}else{Some((self.read16(0x0500_0000+ix*2),cnt&3))}}
     fn bitmap_bg_pixel(&self,mode:u16,x:usize,y:usize,dc:u16)->Option<(u16,u16)>{let cnt=self.read16(0x0400_000c);let mos=self.io16_raw(0x4c);let(mx,my)=if cnt&0x40!=0{(((mos&15)+1)as usize,(((mos>>4)&15)+1)as usize)}else{(1,1)};let x=x-x%mx;let y=y-y%my;let pa=self.io16_raw(0x20)as i16 as i32;let pb=self.io16_raw(0x22)as i16 as i32;let pc=self.io16_raw(0x24)as i16 as i32;let pd=self.io16_raw(0x26)as i16 as i32;let sign28=|v:u32|->i32{((v<<4)as i32)>>4};let sx=(sign28(self.io32_raw(0x28))+pa*x as i32+pb*y as i32)>>8;let sy=(sign28(self.io32_raw(0x2c))+pc*x as i32+pd*y as i32)>>8;let(w,h)=if mode==5{(160,128)}else{(240,160)};if sx<0||sy<0||sx>=w||sy>=h{return None}let page=if mode!=3&&dc&0x10!=0{0xa000}else{0};let c=if mode==4{let ix=self.read8(0x0600_0000+page+(sy*w+sx)as u32)as u32;if ix==0{return None}self.read16(0x0500_0000+ix*2)}else{self.read16(0x0600_0000+page+((sy*w+sx)*2)as u32)};Some((c,cnt&3))}
-    fn obj_limit(&self,y:usize,dc:u16)->usize{let dims=[[(8,8),(16,16),(32,32),(64,64)],[(16,8),(32,8),(32,16),(64,32)],[(8,16),(8,32),(16,32),(32,64)]];let budget=if dc&0x20!=0{954}else{1210};let mut used=0;for n in 0..128{let o=n*8;let a0=u16::from_le_bytes([self.oam[o],self.oam[o+1]]);if a0&0x0300==0x0200||a0&0x0c00==0x0c00{continue}let shape=((a0>>14)&3)as usize;if shape==3{continue}let a1=u16::from_le_bytes([self.oam[o+2],self.oam[o+3]]);let(w,h)=dims[shape][((a1>>14)&3)as usize];let affine=a0&0x0100!=0;let bh=if affine&&a0&0x0200!=0{h*2}else{h};let mut dy=y as i32-(a0&0xff)as i32;if dy< -128{dy+=256}if dy<0||dy>=bh{continue}let bw=if affine&&a0&0x0200!=0{w*2}else{w};let cost=if affine{10+bw*2}else{w};if used+cost>budget{return n}used+=cost}128}
-    fn obj_pixel_limited(&self,x:usize,y:usize,dc:u16,window:bool,limit:usize)->Option<(u16,u16,bool)>{let mut best:Option<(u16,u16,usize,bool)>=None;let dims=[[(8,8),(16,16),(32,32),(64,64)],[(16,8),(32,8),(32,16),(64,32)],[(8,16),(8,32),(16,32),(32,64)]];for n in 0..limit{let o=n*8;let a0=u16::from_le_bytes([self.oam[o],self.oam[o+1]]);let a1=u16::from_le_bytes([self.oam[o+2],self.oam[o+3]]);let a2=u16::from_le_bytes([self.oam[o+4],self.oam[o+5]]);if a0&0x0300==0x0200||if window{a0&0x0c00!=0x0800}else{a0&0x0c00>=0x0800}{continue}let shape=((a0>>14)&3)as usize;if shape==3{continue}let size=((a1>>14)&3)as usize;let(w,h)=dims[shape][size];let affine=a0&0x0100!=0;let(bw,bh)=if affine&&a0&0x0200!=0{(w*2,h*2)}else{(w,h)};let ox=(a1&0x1ff)as i32;let oy=(a0&0xff)as i32;let mut dx=x as i32-ox;if dx< -256{dx+=512}let mut dy=y as i32-oy;if dy< -128{dy+=256}if dx<0||dy<0||dx>=bw||dy>=bh{continue}if a0&0x1000!=0{let m=self.read16(0x0400_004c);let mx=(((m>>8)&15)+1)as i32;let my=(((m>>12)&15)+1)as i32;dx-=x as i32%mx;dy-=y as i32%my}let(mut px,mut py)=if affine{let ai=((a1>>9)&31)as usize;let param=|k:usize|->i32{let q=ai*32+6+k*8;u16::from_le_bytes([self.oam[q],self.oam[q+1]])as i16 as i32};let cx=dx-bw/2;let cy=dy-bh/2;((param(0)*cx+param(1)*cy+(w/2)*256)>>8,(param(2)*cx+param(3)*cy+(h/2)*256)>>8)}else{(dx,dy)};if px<0||py<0||px>=w||py>=h{continue}if !affine{if a1&0x1000!=0{px=w-1-px}if a1&0x2000!=0{py=h-1-py}}let color256=a0&0x2000!=0;let raw=(a2&0x3ff)as u32;if dc&7>=3&&raw<512{continue}let base=raw&if color256{!1}else{!0};let stride=if dc&0x40!=0{(w/8)as u32*if color256{2}else{1}}else{32};let tile=base+(py as u32/8)*stride+(px as u32/8)*if color256{2}else{1};let addr=0x0601_0000+tile*32+(py as u32&7)*if color256{8}else{4}+(px as u32&7)/if color256{1}else{2};let b=self.read8(addr);let ix=if color256{b}else if px&1==0{b&15}else{b>>4};if ix==0{continue}let pi=if color256{ix as u32}else{((a2>>12)as u32)*16+ix as u32};let c=self.read16(0x0500_0200+pi*2);let p=(a2>>10)&3;if best.map_or(true,|q|(p,n)<(q.1,q.2)){best=Some((c,p,n,a0&0x0c00==0x0400))}}best.map(|q|(q.0,q.1,q.3))}
+    fn obj_limit(&self,y:usize,dc:u16)->usize{let dims=[[(8,8),(16,16),(32,32),(64,64)],[(16,8),(32,8),(32,16),(64,32)],[(8,16),(8,32),(16,32),(32,64)]];let budget=if dc&0x20!=0{954}else{1210};let mut used=0;for n in 0..128{let o=n*8;let a0=u16::from_le_bytes([self.oam[o],self.oam[o+1]]);if a0&0x0300==0x0200||a0&0x0c00==0x0c00{continue}let shape=((a0>>14)&3)as usize;if shape==3{continue}let a1=u16::from_le_bytes([self.oam[o+2],self.oam[o+3]]);let(w,h)=dims[shape][((a1>>14)&3)as usize];let affine=a0&0x0100!=0;let bh=if affine&&a0&0x0200!=0{h*2}else{h};let oy=(a0&0xff)as i32;let sy=if oy+bh>256{oy-256}else{oy};let dy=y as i32-sy;if dy<0||dy>=bh{continue}let bw=if affine&&a0&0x0200!=0{w*2}else{w};let cost=if affine{10+bw*2}else{w};if used+cost>budget{return n}used+=cost}128}
+    fn obj_pixel_limited(&self,x:usize,y:usize,dc:u16,window:bool,limit:usize)->Option<(u16,u16,bool)>{let dims=[[(8,8),(16,16),(32,32),(64,64)],[(16,8),(32,8),(32,16),(64,32)],[(8,16),(8,32),(16,32),(32,64)]];for n in 0..limit{let o=n*8;let a0=u16::from_le_bytes([self.oam[o],self.oam[o+1]]);let a1=u16::from_le_bytes([self.oam[o+2],self.oam[o+3]]);let a2=u16::from_le_bytes([self.oam[o+4],self.oam[o+5]]);if a0&0x0300==0x0200||if window{a0&0x0c00!=0x0800}else{a0&0x0c00>=0x0800}{continue}let shape=((a0>>14)&3)as usize;if shape==3{continue}let size=((a1>>14)&3)as usize;let(w,h)=dims[shape][size];let affine=a0&0x0100!=0;let(bw,bh)=if affine&&a0&0x0200!=0{(w*2,h*2)}else{(w,h)};let ox=(a1&0x1ff)as i32;let oy=(a0&0xff)as i32;let sy=if oy+bh>256{oy-256}else{oy};let mut dx=x as i32-ox;if dx< -256{dx+=512}let mut dy=y as i32-sy;if dx<0||dy<0||dx>=bw||dy>=bh{continue}if a0&0x1000!=0{let m=self.read16(0x0400_004c);let mx=(((m>>8)&15)+1)as i32;let my=(((m>>12)&15)+1)as i32;dx-=x as i32%mx;dy-=y as i32%my}let(mut px,mut py)=if affine{let ai=((a1>>9)&31)as usize;let param=|k:usize|->i32{let q=ai*32+6+k*8;u16::from_le_bytes([self.oam[q],self.oam[q+1]])as i16 as i32};let cx=dx-bw/2;let cy=dy-bh/2;((param(0)*cx+param(1)*cy+(w/2)*256)>>8,(param(2)*cx+param(3)*cy+(h/2)*256)>>8)}else{(dx,dy)};if px<0||py<0||px>=w||py>=h{continue}if !affine{if a1&0x1000!=0{px=w-1-px}if a1&0x2000!=0{py=h-1-py}}let color256=a0&0x2000!=0;let raw=(a2&0x3ff)as u32;if dc&7>=3&&raw<512{continue}let base=raw&if color256{!1}else{!0};let stride=if dc&0x40!=0{(w/8)as u32*if color256{2}else{1}}else{32};let tile=base+(py as u32/8)*stride+(px as u32/8)*if color256{2}else{1};let addr=0x0601_0000+tile*32+(py as u32&7)*if color256{8}else{4}+(px as u32&7)/if color256{1}else{2};let b=self.read8(addr);let ix=if color256{b}else if px&1==0{b&15}else{b>>4};if ix==0{continue}let pi=if color256{ix as u32}else{((a2>>12)as u32)*16+ix as u32};let c=self.read16(0x0500_0200+pi*2);return Some((c,(a2>>10)&3,a0&0x0c00==0x0400))}None}
     #[cfg(test)] fn obj_pixel(&self,x:usize,y:usize,dc:u16,window:bool)->Option<(u16,u16,bool)>{self.obj_pixel_limited(x,y,dc,window,self.obj_limit(y,dc))}
     fn window_mask_limited(&self,x:usize,y:usize,dc:u16,obj_limit:usize)->u8{if dc&0xe000==0{return 0x3f}let inside=|v:usize,a:u8,b:u8,limit:u8|->bool{let v=v as u8;let end=if b>limit||a>b{limit}else{b};v>=a&&v<end};for w in 0..2{if dc&(0x2000<<w)==0{continue}let h=self.io16_raw(0x40+w*2);let v=self.io16_raw(0x44+w*2);if inside(x,(h>>8)as u8,h as u8,240)&&inside(y,(v>>8)as u8,v as u8,160){let wi=self.read16(0x0400_0048);return(if w==0{wi}else{wi>>8})as u8&0x3f}}if dc&0x9000==0x9000&&self.obj_pixel_limited(x,y,dc,true,obj_limit).is_some(){return self.read8(0x0400_004b)&0x3f}self.read8(0x0400_004a)&0x3f}
     #[cfg(test)] fn window_mask(&self,x:usize,y:usize,dc:u16)->u8{self.window_mask_limited(x,y,dc,self.obj_limit(y,dc))}
@@ -1323,7 +1324,7 @@ mod tests {
 
     #[test]
     fn taken_branches_charge_the_pipeline_refill_sequential_cycle() {
-        let mut arm=Gba::new();arm.r[15]=0x0300_0000;
+        let mut arm=Gba::new();arm.r[15]=0x0300_0000;arm.cpsr=0x1f;
         arm.step_arm(0xea00_0000);
         assert_eq!(arm.cycles,1);
         let mut skipped=Gba::new();skipped.r[15]=0x0300_0000;
@@ -1475,12 +1476,16 @@ mod tests {
 
     #[test]
     fn arm_and_thumb_swi_extract_their_respective_comment_bytes() {
-        let mut arm=Gba::new();arm.r[15]=0x0300_0000;
+        let mut arm=Gba::new();arm.r[15]=0x0300_0000;arm.cpsr=0x1f;
         arm.step_arm(0xef0d_0000); // ARM BIOS convention: SWI 0Dh << 16
+        assert_eq!((arm.r[15],arm.r[14],arm.cpsr&0xff),(8,0x0300_0004,0x93));
+        while arm.r[15]<0x4000{arm.step()}
         assert_eq!(arm.r[0],0xbaae_187f);assert_eq!(arm.r[15],0x0300_0004);
 
-        let mut thumb=Gba::new();thumb.r[15]=0x0300_0000;
+        let mut thumb=Gba::new();thumb.r[15]=0x0300_0000;thumb.cpsr=0x3f;
         thumb.step_thumb(0xdf0d);
+        assert_eq!((thumb.r[15],thumb.r[14],thumb.cpsr&0xff),(8,0x0300_0002,0x93));
+        while thumb.r[15]<0x4000{thumb.step()}
         assert_eq!(thumb.r[0],0xbaae_187f);assert_eq!(thumb.r[15],0x0300_0002);
     }
 
@@ -2170,6 +2175,51 @@ mod tests {
         g.write16(0x0400_004a,0x0102);
         assert_eq!(g.window_mask(0,0,0x8000),2);
         assert_eq!(g.window_mask(0,0,0x9000),1);
+    }
+
+    #[test]
+    fn double_size_affine_obj_wraps_instead_of_drawing_both_y_segments() {
+        let mut g=Gba::new();g.vram[0x10000..].fill(0x11);g.write16(0x0500_0202,0x001f);
+        g.write16(0x0700_0000,150|0x0300); // affine, double-size, Y=150
+        g.write16(0x0700_0002,0xc000);     // 64x64 square at X=0
+        g.write16(0x0700_0004,0);
+        g.write16(0x0700_0006,128);g.write16(0x0700_000e,0);
+        g.write16(0x0700_0016,0);g.write16(0x0700_001e,128); // half-scale fills 128px box
+        assert!(g.obj_pixel(0,0,0,false).is_some(),"wrapped top segment remains visible");
+        assert!(g.obj_pixel(0,150,0,false).is_none(),"GBA does not also draw the nominal bottom segment");
+        assert!(g.obj_limit(0,0)>0);assert_eq!(g.obj_limit(150,0),128);
+    }
+
+    #[test]
+    fn overlapping_objs_use_oam_order_not_bg_priority_bits() {
+        let mut g=Gba::new();
+        g.vram[0x10000..0x10020].fill(0x11);g.vram[0x10020..0x10040].fill(0x22);
+        g.write16(0x0500_0202,0x001f);g.write16(0x0500_0204,0x03e0);
+        g.write16(0x0700_0000,0);g.write16(0x0700_0002,0);g.write16(0x0700_0004,3<<10);
+        g.write16(0x0700_0008,0);g.write16(0x0700_000a,0);g.write16(0x0700_000c,1);
+        assert_eq!(g.obj_pixel(0,0,0,false),Some((0x001f,3,false)),"OBJ0 wins even when OBJ1 has higher background priority");
+    }
+
+    #[test]
+    fn losing_obj_is_not_an_alpha_blending_second_layer() {
+        let mut g=Gba::new();g.write16(0x0400_0000,0x1000);
+        g.vram[0x10000..0x10020].fill(0x11);g.vram[0x10020..0x10040].fill(0x22);
+        g.write16(0x0500_0202,0x001f);g.write16(0x0500_0204,0x03e0);
+        g.write16(0x0700_0000,0x0400);g.write16(0x0700_0002,0);g.write16(0x0700_0004,0);
+        g.write16(0x0700_0008,0);g.write16(0x0700_000a,0);g.write16(0x0700_000c,1);
+        g.write16(0x0400_0050,1<<12);g.write16(0x0400_0052,0x0808);
+        g.render();assert_eq!(g.fb[0],Gba::rgba(0x001f));
+    }
+
+    #[test]
+    fn background_can_hide_oam_winner_without_revealing_later_obj() {
+        let mut g=Gba::new();g.write16(0x0400_0000,0x1100); // BG0 and OBJ
+        g.vram[0x10000..0x10020].fill(0x11);g.vram[0x10020..0x10040].fill(0x22);
+        g.write16(0x0500_0202,0x001f);g.write16(0x0500_0204,0x03e0);
+        g.write16(0x0700_0000,0);g.write16(0x0700_0002,0);g.write16(0x0700_0004,3<<10);
+        g.write16(0x0700_0008,0);g.write16(0x0700_000a,0);g.write16(0x0700_000c,1);
+        g.write16(0x0400_0008,2);g.vram[0]=1;g.vram[32]=3;g.write16(0x0500_0006,0x7c00);
+        g.render();assert_eq!(g.fb[0],Gba::rgba(0x7c00));
     }
 
     #[test]
