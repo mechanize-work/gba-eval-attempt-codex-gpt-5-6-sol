@@ -174,8 +174,8 @@ impl Gba {
     fn cond(&self,c:u32)->bool {let n=self.cpsr>>31!=0;let z=self.cpsr>>30&1!=0;let carry=self.cpsr>>29&1!=0;let v=self.cpsr>>28&1!=0;match c{0=>z,1=>!z,2=>carry,3=>!carry,4=>n,5=>!n,6=>v,7=>!v,8=>carry&&!z,9=>!carry||z,10=>n==v,11=>n!=v,12=>!z&&n==v,13=>z||n!=v,14=>true,_=>false}}
     fn mode_bank(mode:u32)->usize{match mode&31{0x11=>1,0x12=>2,0x13=>3,0x17=>4,0x1b=>5,_=>0}}
     fn set_cpsr_masked(&mut self,v:u32,mask:u32){let old=Self::mode_bank(self.cpsr);let new=Self::mode_bank((self.cpsr&!mask)|(v&mask));if old!=new{if old==1{self.fiq_r8_12.copy_from_slice(&self.r[8..13]);self.r[8..13].copy_from_slice(&self.usr_r8_12)}else if new==1{self.usr_r8_12.copy_from_slice(&self.r[8..13]);self.r[8..13].copy_from_slice(&self.fiq_r8_12)}self.bank_sp[old]=self.r[13];self.bank_lr[old]=self.r[14];self.r[13]=self.bank_sp[new];self.r[14]=self.bank_lr[new]}self.cpsr=(self.cpsr&!mask)|(v&mask)}
-    fn undefined_exception(&mut self,next:u32){let saved=self.cpsr;self.spsr[5]=saved;self.set_cpsr_masked((saved&0x40)|0x9b,0xff);self.r[14]=next;self.r[15]=4}
-    fn swi_exception(&mut self,next:u32){let saved=self.cpsr;self.spsr[3]=saved;self.set_cpsr_masked((saved&0x40)|0x93,0xff);self.r[14]=next;self.r[15]=8}
+    fn undefined_exception(&mut self,next:u32){let saved=self.cpsr;self.cycles+=1;self.spsr[5]=saved;self.set_cpsr_masked((saved&0x40)|0x9b,0xff);self.r[14]=next;self.r[15]=4}
+    fn swi_exception(&mut self,next:u32){let saved=self.cpsr;self.cycles+=1;self.spsr[3]=saved;self.set_cpsr_masked((saved&0x40)|0x93,0xff);self.r[14]=next;self.r[15]=8}
     fn set_nz(&mut self,v:u32){self.cpsr=(self.cpsr&0x3fff_ffff)|(v&0x8000_0000)|if v==0{1<<30}else{0}}
     fn set_c(&mut self, c: bool) { if c { self.cpsr |= 1<<29 } else { self.cpsr &= !(1<<29) } }
     fn set_add_flags(&mut self, a:u32, b:u32, r:u32) { self.set_nz(r); self.set_c((a as u64+b as u64)>u32::MAX as u64); let v=(!(a^b)&(a^r))>>31!=0; if v{self.cpsr|=1<<28}else{self.cpsr&=!(1<<28)} }
@@ -190,7 +190,7 @@ impl Gba {
     fn operand2(&self,op:u32)->u32{self.operand2_c(op).0}
     fn step_arm(&mut self,op:u32){let pc=self.r[15];self.r[15]=pc.wrapping_add(8);if !self.cond(op>>28){self.r[15]=pc+4;return}
         if op&0x0fff_fff0==0x012f_ff10 {let x=self.r[(op&15)as usize];self.cycles+=1;self.cpsr=(self.cpsr&!0x20)|((x&1)<<5);self.r[15]=x&if x&1!=0{!1}else{!3};return}
-        if op&0x0f00_0000==0x0f00_0000{let n=((op>>16)&255)as u8;if n<0x20{self.swi_exception(pc+4)}else{self.swi(n);if !self.swi_jump{self.r[15]=pc+4}}return}
+        if op&0x0f00_0000==0x0f00_0000{self.swi_exception(pc+4);return}
         if op&0x0fff_0ff0==0x016f_0f10||op&0x0f90_0ff0==0x0100_0050||op&0xfff0_00f0==0xe120_0070||matches!(op&0x0fff_fff0,0x012f_ff20|0x012f_ff30)||op&0x0f90_0090==0x0100_0080||op&0x0ff0_00f0==0x0040_0090||op&0x0f80_0f90==0x0180_0f90{self.undefined_exception(pc+4);return}
         if op&0x0fbf_0fff==0x010f_0000{let rd=((op>>12)&15)as usize;let bank=Self::mode_bank(self.cpsr);self.r[rd]=if op&0x0040_0000!=0{self.spsr[bank]}else{self.cpsr};self.r[15]=pc+4;return}
         if op&0x0fb0_fff0==0x0120_f000||op&0x0fb0_f000==0x0320_f000{let v=if op>>25&1!=0{let x=op&255;x.rotate_right(((op>>8)&15)*2)}else{self.r[(op&15)as usize]};let fields=(op>>16)&15;let mut mask=0;if fields&1!=0{mask|=0xff}if fields&2!=0{mask|=0xff00}if fields&4!=0{mask|=0xff0000}if fields&8!=0{mask|=0xff000000}mask&=0xff00_00ff;if op&0x0040_0000!=0{let bank=Self::mode_bank(self.cpsr);if bank!=0{self.spsr[bank]=(self.spsr[bank]&!mask)|(v&mask)}}else{mask&=!0x20;if self.cpsr&31==0x10{mask&=0xff00_0000}self.set_cpsr_masked(v,mask)}self.r[15]=pc+4;return}
@@ -239,7 +239,7 @@ impl Gba {
         } else if op&0xf600==0xb400 {let pop=op&0x0800!=0;let extra=op&0x0100!=0;let list=op&255;if list==0&&!extra{if pop{self.r[15]=self.data_read32(self.r[13]&!3)&!1;self.r[13]=self.r[13].wrapping_add(0x40);self.cycles+=1;wrote_pc=true}else{self.r[13]=self.r[13].wrapping_sub(0x40);self.write32(self.r[13],pc+4)}}else if pop{for i in 0..8{if list>>i&1!=0{self.r[i]=self.data_read32(self.r[13]&!3);self.r[13]+=4}}if extra{self.r[15]=self.data_read32(self.r[13]&!3)&!1;self.r[13]+=4;self.cycles+=1;wrote_pc=true}}else{let new_sp=self.r[13].wrapping_sub((list.count_ones()+extra as u32)*4);let mut a=new_sp;for i in 0..8{if list>>i&1!=0{self.write32(a,self.r[i]);a+=4}}if extra{self.write32(a,self.r[14])}self.r[13]=new_sp}
         } else if op&0xff00==0xb000 {let d=((op&127)as u32)*4;if op&0x80!=0{self.r[13]-=d}else{self.r[13]+=d}
         } else if op&0xf000==0xc000 {let rb=((op>>8)&7)as usize;let list=op&255;let load=op&0x0800!=0;let mut a=self.r[rb];let newbase=a.wrapping_add(list.count_ones()*4);let first=list.trailing_zeros()as usize;if list==0{if load{self.r[15]=self.data_read32(a&!3)&!1;self.cycles+=1;wrote_pc=true}else{self.write32(a,pc+4)}self.r[rb]=a.wrapping_add(0x40)}else{for i in 0..8{if list>>i&1!=0{if load{self.r[i]=self.data_read32(a&!3)}else{self.write32(a,if i==rb&&i!=first{newbase}else{self.r[i]})}a+=4}}if !load||list>>rb&1==0{self.r[rb]=a}}
-        } else if op&0xf000==0xd000 {let c=((op>>8)&15)as u32;if c==15{let n=(op&255)as u8;if n<0x20{self.swi_exception(pc+2);wrote_pc=true}else{self.swi(n);if self.swi_jump{wrote_pc=true}}}else if c==14{self.undefined_exception(pc+2);wrote_pc=true}else if self.cond(c){self.cycles+=1;self.r[15]=(pc+4).wrapping_add(((op as i8 as i32)*2)as u32);wrote_pc=true}
+        } else if op&0xf000==0xd000 {let c=((op>>8)&15)as u32;if c==15{self.swi_exception(pc+2);wrote_pc=true}else if c==14{self.undefined_exception(pc+2);wrote_pc=true}else if self.cond(c){self.cycles+=1;self.r[15]=(pc+4).wrapping_add(((op as i8 as i32)*2)as u32);wrote_pc=true}
         } else if op&0xf800==0xe000 {let d=(((op&0x7ff)as i16)<<5>>4)as i32;self.cycles+=1;self.r[15]=(pc+4).wrapping_add(d as u32);wrote_pc=true
         } else if op&0xf800==0xf000 {self.r[14]=(pc+4).wrapping_add(((((op&0x7ff)as i16)<<5>>5)as i32 as u32)<<12)
         } else if op&0xf800==0xf800 {let t=self.r[14].wrapping_add(((op&0x7ff)as u32)*2);self.cycles+=1;self.r[14]=(pc+2)|1;self.r[15]=t;wrote_pc=true}
@@ -1404,7 +1404,7 @@ mod tests {
         let mut g=Gba::new();g.cpsr=0x0000_001f;g.r[0]=0x0300_0100;g.r[1]=0xfeed_face;g.r[15]=0x0800_0580;g.bank_sp[5]=0x0300_7f80;
         g.write32(0x0300_0100,0x1234_5678);let cycles=g.cycles;
         g.step_arm(0xe1d0_1090); // reserved L=1,S=0,H=0 transfer encoding
-        assert_eq!(g.r[1],0xfeed_face);assert_eq!(g.cycles,cycles,"reserved opcode must not access data bus");
+        assert_eq!(g.r[1],0xfeed_face);assert_eq!(g.cycles,cycles+1,"only exception refill is charged; no data access occurs");
         assert_eq!(g.spsr[5],0x0000_001f);assert_eq!(g.r[14],0x0800_0584);assert_eq!(g.r[15],4);
     }
 
@@ -1414,7 +1414,7 @@ mod tests {
             let mut g=Gba::new();g.cpsr=0x0000_001f;g.r[0]=0x0300_0100;g.r[1]=0xface_cafe;g.r[15]=0x0800_05c0;g.bank_sp[5]=0x0300_7f80;
             g.write32(0x0300_0100,0x1234_5678);let cycles=g.cycles;
             g.step_arm(op);
-            assert_eq!(g.r[1],0xface_cafe);assert_eq!(g.read32(0x0300_0100),0x1234_5678);assert_eq!(g.cycles,cycles);
+            assert_eq!(g.r[1],0xface_cafe);assert_eq!(g.read32(0x0300_0100),0x1234_5678);assert_eq!(g.cycles,cycles+1);
             assert_eq!(g.spsr[5],0x0000_001f);assert_eq!(g.r[14],0x0800_05c4);assert_eq!(g.r[15],4);
         }
     }
@@ -1476,17 +1476,91 @@ mod tests {
 
     #[test]
     fn arm_and_thumb_swi_extract_their_respective_comment_bytes() {
-        let mut arm=Gba::new();arm.r[15]=0x0300_0000;arm.cpsr=0x1f;
-        arm.step_arm(0xef0d_0000); // ARM BIOS convention: SWI 0Dh << 16
+        let mut arm=Gba::new();arm.r[15]=0x0300_0000;arm.r[13]=0x0300_7f00;arm.cpsr=0x1f;arm.bank_sp[3]=0x0300_7fe0;
+        arm.write32(0x0300_0000,0xef0d_0000); // ARM BIOS convention: SWI 0Dh << 16
+        arm.step();
         assert_eq!((arm.r[15],arm.r[14],arm.cpsr&0xff),(8,0x0300_0004,0x93));
         while arm.r[15]<0x4000{arm.step()}
         assert_eq!(arm.r[0],0xbaae_187f);assert_eq!(arm.r[15],0x0300_0004);
 
-        let mut thumb=Gba::new();thumb.r[15]=0x0300_0000;thumb.cpsr=0x3f;
-        thumb.step_thumb(0xdf0d);
+        let mut thumb=Gba::new();thumb.r[15]=0x0300_0000;thumb.r[13]=0x0300_7f00;thumb.cpsr=0x3f;thumb.bank_sp[3]=0x0300_7fe0;
+        thumb.write16(0x0300_0000,0xdf0d);
+        thumb.step();
         assert_eq!((thumb.r[15],thumb.r[14],thumb.cpsr&0xff),(8,0x0300_0002,0x93));
         while thumb.r[15]<0x4000{thumb.step()}
         assert_eq!(thumb.r[0],0xbaae_187f);assert_eq!(thumb.r[15],0x0300_0002);
+    }
+
+    #[test]
+    fn architectural_swi_executes_bios_arithmetic_routines() {
+        fn call(n:u8,args:[u32;3])->Gba {
+            let mut g=Gba::new();g.r[..3].copy_from_slice(&args);g.r[13]=0x0300_7f00;
+            g.r[15]=0x0300_0000;g.cpsr=0x1f;g.bank_sp[3]=0x0300_7fe0;
+            g.write32(0x0300_0000,0xef00_0000|((n as u32)<<16));g.step();
+            while g.r[15]<0x4000{g.step()}
+            assert_eq!(g.r[15],0x0300_0004);
+            g
+        }
+        let div=call(6,[(-7i32)as u32,3,0]);
+        assert_eq!((div.r[0],div.r[1],div.r[3]),((-2i32)as u32,(-1i32)as u32,2));
+        let sqrt=call(8,[0x1234_5678,0,0]);
+        // This is the bundled stub's result; its implementation deliberately
+        // remains observable instead of being replaced by the HLE routine.
+        assert_eq!(sqrt.r[0],0x4fff);
+    }
+
+    #[test]
+    fn architectural_swi_executes_bios_copy_routines() {
+        fn run(g:&mut Gba,n:u8) {
+            g.r[13]=0x0300_7f00;g.r[15]=0x0300_0000;g.cpsr=0x1f;
+            g.bank_sp[3]=0x0300_7fe0;g.write32(0x0300_0000,0xef00_0000|((n as u32)<<16));g.step();
+            while g.r[15]<0x4000{g.step()}
+            assert_eq!(g.r[15],0x0300_0004);
+        }
+        let mut set=Gba::new();
+        for(i,v)in[0x1234,0xabcd,0x5678].into_iter().enumerate(){set.write16(0x0200_0100+i as u32*2,v)}
+        set.r[0]=0x0200_0100;set.r[1]=0x0300_0100;set.r[2]=3;run(&mut set,0x0b);
+        assert_eq!((set.read16(0x0300_0100),set.read16(0x0300_0102),set.read16(0x0300_0104)),(0x1234,0xabcd,0x5678));
+
+        let mut fast=Gba::new();
+        for i in 0..8{fast.write32(0x0200_0200+i*4,0x1020_3040+i)}
+        fast.r[0]=0x0200_0200;fast.r[1]=0x0300_0200;fast.r[2]=8;run(&mut fast,0x0c);
+        for i in 0..8{assert_eq!(fast.read32(0x0300_0200+i*4),0x1020_3040+i)}
+    }
+
+    #[test]
+    fn high_swi_numbers_still_traverse_the_installed_bios() {
+        let mut g=Gba::new();g.r[0]=0x1234_5678;g.r[13]=0x0300_7f00;
+        g.r[15]=0x0300_0000;g.cpsr=0x1f;g.bank_sp[3]=0x0300_7fe0;
+        g.write32(0x0300_0000,0xef26_0000);g.step();
+        assert_eq!(g.r[15],8,"the instruction must enter the BIOS rather than invoke HLE HardReset");
+        while g.r[15]<0x4000{g.step()}
+        assert_eq!((g.r[0],g.r[15]),(0x1234_5678,0x0300_0004));
+    }
+
+    #[test]
+    fn software_and_undefined_exceptions_charge_pipeline_refill_cycle() {
+        let mut swi=Gba::new();swi.cpsr=0x1f;swi.r[15]=0x0300_0000;
+        swi.step_arm(0xef00_0000);
+        assert_eq!((swi.cycles,swi.r[15]),(1,8));
+        let mut und=Gba::new();und.cpsr=0x1f;und.r[15]=0x0300_0000;
+        und.step_arm(0xe600_0010);
+        assert_eq!((und.cycles,und.r[15]),(1,4));
+    }
+
+    #[test]
+    fn architectural_swi_executes_bios_lz77_wram_decompression() {
+        let mut g=Gba::new();
+        // Six literals followed by a six-byte backreference: "ABCABCABCABC".
+        for(i,b)in [0x10,12,0,0,0x02,b'A',b'B',b'C',b'A',b'B',b'C',0x30,0x05].into_iter().enumerate(){
+            g.write8(0x0200_0100+i as u32,b);
+        }
+        g.r[0]=0x0200_0100;g.r[1]=0x0300_0100;g.r[13]=0x0300_7f00;
+        g.r[15]=0x0300_0000;g.cpsr=0x1f;g.bank_sp[3]=0x0300_7fe0;
+        g.write32(0x0300_0000,0xef11_0000);g.step();
+        while g.r[15]<0x4000{g.step()}
+        assert_eq!(&g.iwram[0x100..0x10c],b"ABCABCABCABC");
+        assert_eq!(g.r[15],0x0300_0004);
     }
 
     #[test]
