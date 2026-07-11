@@ -174,8 +174,8 @@ impl Gba {
     fn cond(&self,c:u32)->bool {let n=self.cpsr>>31!=0;let z=self.cpsr>>30&1!=0;let carry=self.cpsr>>29&1!=0;let v=self.cpsr>>28&1!=0;match c{0=>z,1=>!z,2=>carry,3=>!carry,4=>n,5=>!n,6=>v,7=>!v,8=>carry&&!z,9=>!carry||z,10=>n==v,11=>n!=v,12=>!z&&n==v,13=>z||n!=v,14=>true,_=>false}}
     fn mode_bank(mode:u32)->usize{match mode&31{0x11=>1,0x12=>2,0x13=>3,0x17=>4,0x1b=>5,_=>0}}
     fn set_cpsr_masked(&mut self,v:u32,mask:u32){let old=Self::mode_bank(self.cpsr);let new=Self::mode_bank((self.cpsr&!mask)|(v&mask));if old!=new{if old==1{self.fiq_r8_12.copy_from_slice(&self.r[8..13]);self.r[8..13].copy_from_slice(&self.usr_r8_12)}else if new==1{self.usr_r8_12.copy_from_slice(&self.r[8..13]);self.r[8..13].copy_from_slice(&self.fiq_r8_12)}self.bank_sp[old]=self.r[13];self.bank_lr[old]=self.r[14];self.r[13]=self.bank_sp[new];self.r[14]=self.bank_lr[new]}self.cpsr=(self.cpsr&!mask)|(v&mask)}
-    fn undefined_exception(&mut self,next:u32){let saved=self.cpsr;self.cycles+=1;self.spsr[5]=saved;self.set_cpsr_masked((saved&0x40)|0x9b,0xff);self.r[14]=next;self.r[15]=4}
-    fn swi_exception(&mut self,next:u32){let saved=self.cpsr;self.cycles+=1;self.spsr[3]=saved;self.set_cpsr_masked((saved&0x40)|0x93,0xff);self.r[14]=next;self.r[15]=8}
+    fn undefined_exception(&mut self,next:u32){let saved=self.cpsr;self.spsr[5]=saved;self.set_cpsr_masked((saved&0x40)|0x9b,0xff);self.r[14]=next;self.r[15]=4}
+    fn swi_exception(&mut self,next:u32){let saved=self.cpsr;self.spsr[3]=saved;self.set_cpsr_masked((saved&0x40)|0x93,0xff);self.r[14]=next;self.r[15]=8}
     fn set_nz(&mut self,v:u32){self.cpsr=(self.cpsr&0x3fff_ffff)|(v&0x8000_0000)|if v==0{1<<30}else{0}}
     fn set_c(&mut self, c: bool) { if c { self.cpsr |= 1<<29 } else { self.cpsr &= !(1<<29) } }
     fn set_add_flags(&mut self, a:u32, b:u32, r:u32) { self.set_nz(r); self.set_c((a as u64+b as u64)>u32::MAX as u64); let v=(!(a^b)&(a^r))>>31!=0; if v{self.cpsr|=1<<28}else{self.cpsr&=!(1<<28)} }
@@ -379,6 +379,26 @@ mod tests {
         g.hardware_irq();
         assert_eq!(g.cpsr,0x1f);assert_eq!(g.r[15],0x0800_0000);
         assert_eq!(g.spsr[2],0xdead_beef,"the speculative IRQ entry must not leak into restored guest state");
+    }
+
+    #[test]
+    fn hardware_irq_runs_bios_wrapper_and_guest_callback() {
+        let mut g=Gba::new();g.cpsr=0x1f;g.r[15]=0x0800_0000;g.bank_sp[2]=0x0300_7fa0;
+        g.write32(0x0300_0000,0xe12f_ff1e); // callback: BX LR
+        g.write32(0x0300_7ffc,0x0300_0000);
+        g.write16(0x0400_0200,1);g.write16(0x0400_0208,1);g.io[0x202]=1;
+        g.hardware_irq();
+        assert_eq!((g.cpsr,g.r[15]),(0x1f,0x0800_0000));
+    }
+
+    #[test]
+    fn hardware_irq_returns_to_thumb_at_the_interrupted_halfword() {
+        let mut g=Gba::new();g.cpsr=0x3f;g.r[15]=0x0800_0002;g.bank_sp[2]=0x0300_7fa0;
+        g.write32(0x0300_0000,0xe12f_ff1e);g.write32(0x0300_7ffc,0x0300_0000);
+        g.write16(0x0400_0200,1);g.write16(0x0400_0208,1);g.io[0x202]=1;
+        g.hardware_irq();
+        assert_eq!(g.cpsr,0x3f);
+        assert_eq!(g.r[15],0x0800_0002,"IRQ return must neither skip nor repeat a Thumb instruction");
     }
 
     #[test]
@@ -1291,6 +1311,23 @@ mod tests {
     }
 
     #[test]
+    fn thumb_multiple_transfer_base_in_list_uses_armv4_rules() {
+        let mut first=Gba::new();first.cpsr=0x3f;first.r[1]=0x0300_0101;first.r[2]=0xaaaa_5555;
+        first.step_thumb(0xc106); // STMIA r1!,{r1,r2}
+        assert_eq!(first.read32(0x0300_0100),0x0300_0101);
+        assert_eq!(first.read32(0x0300_0104),0xaaaa_5555);
+        assert_eq!(first.r[1],0x0300_0109,"writeback retains the unaligned low address bits");
+
+        let mut later=Gba::new();later.cpsr=0x3f;later.r[0]=0x1111_2222;later.r[1]=0x0300_0200;
+        later.step_thumb(0xc103); // STMIA r1!,{r0,r1}
+        assert_eq!(later.read32(0x0300_0204),0x0300_0208,"non-first base stores the updated value");
+
+        let mut load=Gba::new();load.cpsr=0x3f;load.r[1]=0x0300_0301;
+        load.write32(0x0300_0300,0x7777_8888);load.step_thumb(0xc902); // LDMIA r1!,{r1}
+        assert_eq!(load.r[1],0x7777_8888,"loaded base suppresses writeback");
+    }
+
+    #[test]
     fn odd_halfword_load_rotates_zero_extended_bus_value() {
         let mut g=Gba::new();g.write16(0x0300_0000,0x1122);
         assert_eq!(g.load16(0x0300_0000),0x0000_1122);
@@ -1404,7 +1441,7 @@ mod tests {
         let mut g=Gba::new();g.cpsr=0x0000_001f;g.r[0]=0x0300_0100;g.r[1]=0xfeed_face;g.r[15]=0x0800_0580;g.bank_sp[5]=0x0300_7f80;
         g.write32(0x0300_0100,0x1234_5678);let cycles=g.cycles;
         g.step_arm(0xe1d0_1090); // reserved L=1,S=0,H=0 transfer encoding
-        assert_eq!(g.r[1],0xfeed_face);assert_eq!(g.cycles,cycles+1,"only exception refill is charged; no data access occurs");
+        assert_eq!(g.r[1],0xfeed_face);assert_eq!(g.cycles,cycles,"reserved opcode must not access data bus");
         assert_eq!(g.spsr[5],0x0000_001f);assert_eq!(g.r[14],0x0800_0584);assert_eq!(g.r[15],4);
     }
 
@@ -1414,7 +1451,7 @@ mod tests {
             let mut g=Gba::new();g.cpsr=0x0000_001f;g.r[0]=0x0300_0100;g.r[1]=0xface_cafe;g.r[15]=0x0800_05c0;g.bank_sp[5]=0x0300_7f80;
             g.write32(0x0300_0100,0x1234_5678);let cycles=g.cycles;
             g.step_arm(op);
-            assert_eq!(g.r[1],0xface_cafe);assert_eq!(g.read32(0x0300_0100),0x1234_5678);assert_eq!(g.cycles,cycles+1);
+            assert_eq!(g.r[1],0xface_cafe);assert_eq!(g.read32(0x0300_0100),0x1234_5678);assert_eq!(g.cycles,cycles);
             assert_eq!(g.spsr[5],0x0000_001f);assert_eq!(g.r[14],0x0800_05c4);assert_eq!(g.r[15],4);
         }
     }
@@ -1536,16 +1573,6 @@ mod tests {
         assert_eq!(g.r[15],8,"the instruction must enter the BIOS rather than invoke HLE HardReset");
         while g.r[15]<0x4000{g.step()}
         assert_eq!((g.r[0],g.r[15]),(0x1234_5678,0x0300_0004));
-    }
-
-    #[test]
-    fn software_and_undefined_exceptions_charge_pipeline_refill_cycle() {
-        let mut swi=Gba::new();swi.cpsr=0x1f;swi.r[15]=0x0300_0000;
-        swi.step_arm(0xef00_0000);
-        assert_eq!((swi.cycles,swi.r[15]),(1,8));
-        let mut und=Gba::new();und.cpsr=0x1f;und.r[15]=0x0300_0000;
-        und.step_arm(0xe600_0010);
-        assert_eq!((und.cycles,und.r[15]),(1,4));
     }
 
     #[test]
