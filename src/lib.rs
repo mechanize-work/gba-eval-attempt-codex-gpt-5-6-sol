@@ -10,7 +10,7 @@ const BIOS: &[u8; 0x4000] = include_bytes!("../spec/gba_bios_stub.bin");
 struct Gba {
     rom: Box<[u8]>, rom_len: usize,
     ewram: Box<[u8]>, iwram: Box<[u8]>, io: Box<[u8]>,
-    palette: Box<[u8]>, vram: Box<[u8]>, oam: Box<[u8]>, sram: Box<[u8]>,save_kind:u8,eeprom_addr:usize,eeprom_busy:u64,flash_stage:u8,flash_bank:usize,flash_id:bool,flash_1m:bool,has_gpio:bool,gpio_data:u8,gpio_dir:u8,gpio_ctrl:u8,rtc_cmd:u8,rtc_cmd_bits:u8,rtc_out:u64,rtc_out_bits:u8,rtc_in:u64,rtc_in_bits:u8,rtc_expect:u8,rtc_kind:u8,rtc_sio:u8,rtc_control:u8,rtc_regs:[u8;7],rtc_set_cycle:u64,
+    palette: Box<[u8]>, vram: Box<[u8]>, oam: Box<[u8]>, sram: Box<[u8]>,save_kind:u8,eeprom_addr:usize,eeprom_busy:u64,flash_stage:u8,flash_bank:usize,flash_id:bool,flash_1m:bool,has_gpio:bool,has_solar:bool,solar_count:u16,has_tilt:bool,tilt_stage:u8,has_gyro:bool,gyro_bits:u8,rumble_on:bool,gpio_data:u8,gpio_dir:u8,gpio_ctrl:u8,rtc_cmd:u8,rtc_cmd_bits:u8,rtc_out:u64,rtc_out_bits:u8,rtc_in:u64,rtc_in_bits:u8,rtc_expect:u8,rtc_kind:u8,rtc_sio:u8,rtc_control:u8,rtc_regs:[u8;7],rtc_set_cycle:u64,
     fb: Box<[u32]>, audio: Box<[i16]>, audio_pairs: usize,
     r: [u32; 16], cpsr: u32,bank_sp:[u32;6],bank_lr:[u32;6],spsr:[u32;6],usr_r8_12:[u32;5],fiq_r8_12:[u32;5], cycles: u64, bios_latch:u32,bios_hle:bool,memctl:u32, keys: u16, halted: bool, halt_mask:u16,halt_intr:bool,halt_stop:bool,sio_end:u64, audio_phase:u64, frame_no:u64,irq_cb:u32,irq_steps:u32,irq_pc:u32,last_dispcnt_pc:u32,dispcnt_writes:u32,fifo_a:VecDeque<i8>,fifo_b:VecDeque<i8>,fifo_phase:[u64;2],fifo_hold:[i8;2],psg_phase:[u64;2],psg_active:[bool;2],wave_phase:u64,wave_active:bool,wave_ram:[u8;32],noise_phase:u64,noise_lfsr:u16,noise_active:bool,timer_start:[u64;4],timer_base:[u16;4],timer_reload:[u16;4],timer_seen:[u64;4],timer_total:[u64;4],dma_src_writes:[u32;4],dma_src_pc:[u32;4],in_vblank:bool,dma_src_cur:[u32;4],dma_dst_cur:[u32;4],audio_hp_x:[i32;2],audio_hp_y:[i32;2],audio_delay:[[i32;3];2],audio_delay_pos:usize,last_fetch_pc:u32,last_fetch_thumb:bool,open_bus:u32,psg_clock:u64,psg_env_vol:[u8;4],psg_env_count:[u8;4],psg_length:[u16;4],psg_sweep_freq:u16,psg_sweep_count:u8,psg_sweep_neg:bool,swi_jump:bool,
 }
@@ -22,7 +22,7 @@ impl Gba {
             ewram: vec![0; 0x40000].into_boxed_slice(), iwram: vec![0; 0x8000].into_boxed_slice(),
             io: vec![0; 0x400].into_boxed_slice(), palette: vec![0; 0x400].into_boxed_slice(),
             vram: vec![0; 0x18000].into_boxed_slice(), oam: vec![0; 0x400].into_boxed_slice(),
-            sram: vec![0xff; 0x20000].into_boxed_slice(),save_kind:0,eeprom_addr:0,eeprom_busy:0,flash_stage:0,flash_bank:0,flash_id:false,flash_1m:false,has_gpio:false,gpio_data:0,gpio_dir:0,gpio_ctrl:0,rtc_cmd:0,rtc_cmd_bits:0,rtc_out:0,rtc_out_bits:0,rtc_in:0,rtc_in_bits:0,rtc_expect:0,rtc_kind:0,rtc_sio:0,rtc_control:0x40,rtc_regs:[0,1,1,0,0,0,0],rtc_set_cycle:0, fb: vec![0xff00_0000; W*H].into_boxed_slice(),
+            sram: vec![0xff; 0x20000].into_boxed_slice(),save_kind:0,eeprom_addr:0,eeprom_busy:0,flash_stage:0,flash_bank:0,flash_id:false,flash_1m:false,has_gpio:false,has_solar:false,solar_count:0,has_tilt:false,tilt_stage:0,has_gyro:false,gyro_bits:0,rumble_on:false,gpio_data:0,gpio_dir:0,gpio_ctrl:0,rtc_cmd:0,rtc_cmd_bits:0,rtc_out:0,rtc_out_bits:0,rtc_in:0,rtc_in_bits:0,rtc_expect:0,rtc_kind:0,rtc_sio:0,rtc_control:0x40,rtc_regs:[0,1,1,0,0,0,0],rtc_set_cycle:0, fb: vec![0xff00_0000; W*H].into_boxed_slice(),
             audio: vec![0; 4096].into_boxed_slice(), audio_pairs: 0,
             r: [0; 16], cpsr: 0xd3,bank_sp:[0;6],bank_lr:[0;6],spsr:[0;6],usr_r8_12:[0;5],fiq_r8_12:[0;5], cycles: 0, bios_latch:0,bios_hle:false,memctl:0x0d00_0020, keys: 0, halted:false, halt_mask:0,halt_intr:false,halt_stop:false,sio_end:0, audio_phase:0,frame_no:0,irq_cb:0,irq_steps:0,irq_pc:0,last_dispcnt_pc:0,dispcnt_writes:0,fifo_a:VecDeque::with_capacity(64),fifo_b:VecDeque::with_capacity(64),fifo_phase:[0;2],fifo_hold:[0;2],psg_phase:[0;2],psg_active:[false;2],wave_phase:0,wave_active:false,wave_ram:[0;32],noise_phase:0,noise_lfsr:0x7fff,noise_active:false,timer_start:[0;4],timer_base:[0;4],timer_reload:[0;4],timer_seen:[0;4],timer_total:[0;4],dma_src_writes:[0;4],dma_src_pc:[0;4],in_vblank:false,dma_src_cur:[0;4],dma_dst_cur:[0;4],audio_hp_x:[0;2],audio_hp_y:[0;2],audio_delay:[[0;3];2],audio_delay_pos:0,last_fetch_pc:u32::MAX,last_fetch_thumb:false,open_bus:0,psg_clock:0,psg_env_vol:[0;4],psg_env_count:[0;4],psg_length:[0;4],psg_sweep_freq:0,psg_sweep_count:0,psg_sweep_neg:false,swi_jump:false,
         }
@@ -31,7 +31,7 @@ impl Gba {
         let rtc_now=self.rtc_now_regs();
         self.ewram.fill(0); self.iwram.fill(0); self.io.fill(0); self.palette.fill(0);
         self.vram.fill(0); self.oam.fill(0); self.fb.fill(0xffff_ffff);
-        self.r = [0; 16]; self.r[15] = 0; self.cpsr = 0xd3;self.bank_sp=[0;6];self.bank_lr=[0;6];self.spsr=[0;6];self.usr_r8_12=[0;5];self.fiq_r8_12=[0;5]; self.cycles = 0;self.bios_latch=0;self.bios_hle=false;self.memctl=0x0d00_0020; self.audio_pairs = 0;self.halted=false;self.halt_mask=0;self.halt_intr=false;self.halt_stop=false;self.sio_end=0;self.audio_phase=0;self.frame_no=0;self.irq_cb=0;self.irq_steps=0;self.irq_pc=0;self.last_dispcnt_pc=0;self.dispcnt_writes=0;self.fifo_a.clear();self.fifo_b.clear();self.fifo_phase=[0;2];self.fifo_hold=[0;2];self.psg_phase=[0;2];self.psg_active=[false;2];self.wave_phase=0;self.wave_active=false;self.wave_ram=[0;32];self.noise_phase=0;self.noise_lfsr=0x7fff;self.noise_active=false;self.timer_start=[0;4];self.timer_base=[0;4];self.timer_reload=[0;4];self.timer_seen=[0;4];self.timer_total=[0;4];self.dma_src_writes=[0;4];self.dma_src_pc=[0;4];self.in_vblank=false;self.dma_src_cur=[0;4];self.dma_dst_cur=[0;4];self.audio_hp_x=[0;2];self.audio_hp_y=[0;2];self.audio_delay=[[0;3];2];self.audio_delay_pos=0;self.last_fetch_pc=u32::MAX;self.last_fetch_thumb=false;self.open_bus=0;self.psg_clock=0;self.psg_env_vol=[0;4];self.psg_env_count=[0;4];self.psg_length=[0;4];self.psg_sweep_freq=0;self.psg_sweep_count=0;self.psg_sweep_neg=false;self.swi_jump=false;self.eeprom_addr=0;self.eeprom_busy=0;self.flash_stage=0;self.flash_bank=0;self.flash_id=false;self.gpio_data=0;self.gpio_dir=0;self.gpio_ctrl=0;self.rtc_cmd=0;self.rtc_cmd_bits=0;self.rtc_out=0;self.rtc_out_bits=0;self.rtc_in=0;self.rtc_in_bits=0;self.rtc_expect=0;self.rtc_kind=0;self.rtc_sio=0;self.rtc_regs=rtc_now;self.rtc_set_cycle=0;
+        self.r = [0; 16]; self.r[15] = 0; self.cpsr = 0xd3;self.bank_sp=[0;6];self.bank_lr=[0;6];self.spsr=[0;6];self.usr_r8_12=[0;5];self.fiq_r8_12=[0;5]; self.cycles = 0;self.bios_latch=0;self.bios_hle=false;self.memctl=0x0d00_0020; self.audio_pairs = 0;self.halted=false;self.halt_mask=0;self.halt_intr=false;self.halt_stop=false;self.sio_end=0;self.audio_phase=0;self.frame_no=0;self.irq_cb=0;self.irq_steps=0;self.irq_pc=0;self.last_dispcnt_pc=0;self.dispcnt_writes=0;self.fifo_a.clear();self.fifo_b.clear();self.fifo_phase=[0;2];self.fifo_hold=[0;2];self.psg_phase=[0;2];self.psg_active=[false;2];self.wave_phase=0;self.wave_active=false;self.wave_ram=[0;32];self.noise_phase=0;self.noise_lfsr=0x7fff;self.noise_active=false;self.timer_start=[0;4];self.timer_base=[0;4];self.timer_reload=[0;4];self.timer_seen=[0;4];self.timer_total=[0;4];self.dma_src_writes=[0;4];self.dma_src_pc=[0;4];self.in_vblank=false;self.dma_src_cur=[0;4];self.dma_dst_cur=[0;4];self.audio_hp_x=[0;2];self.audio_hp_y=[0;2];self.audio_delay=[[0;3];2];self.audio_delay_pos=0;self.last_fetch_pc=u32::MAX;self.last_fetch_thumb=false;self.open_bus=0;self.psg_clock=0;self.psg_env_vol=[0;4];self.psg_env_count=[0;4];self.psg_length=[0;4];self.psg_sweep_freq=0;self.psg_sweep_count=0;self.psg_sweep_neg=false;self.swi_jump=false;self.eeprom_addr=0;self.eeprom_busy=0;self.flash_stage=0;self.flash_bank=0;self.flash_id=false;self.solar_count=0;self.tilt_stage=0;self.gyro_bits=0;self.rumble_on=false;self.gpio_data=0;self.gpio_dir=0;self.gpio_ctrl=0;self.rtc_cmd=0;self.rtc_cmd_bits=0;self.rtc_out=0;self.rtc_out_bits=0;self.rtc_in=0;self.rtc_in_bits=0;self.rtc_expect=0;self.rtc_kind=0;self.rtc_sio=0;self.rtc_regs=rtc_now;self.rtc_set_cycle=0;
         self.write16(0x0400_0020,0x100);self.write16(0x0400_0026,0x100);self.write16(0x0400_0030,0x100);self.write16(0x0400_0036,0x100);
         self.io[0x88]=0;self.io[0x89]=2;
         self.io[0x128]=4;
@@ -51,38 +51,41 @@ impl Gba {
     fn timer_value(&self,n:usize)->u16{let ctl=self.io[0x102+n*4];if ctl&0x80==0{return self.timer_base[n]}let ticks=self.timer_ticks(n);let span=0x1_0000u64-self.timer_base[n]as u64;if ticks<span{self.timer_base[n].wrapping_add(ticks as u16)}else{self.timer_base[n].wrapping_add(((ticks-span)%span.max(1))as u16)}}
     fn update_timers(&mut self){for n in 0..4{let ctl=self.io[0x102+n*4];if ctl&0x80==0{continue}let over=self.timer_overflows(n);if over>self.timer_seen[n]{if ctl&0x40!=0{let bit=3+n;self.io[0x202+bit/8]|=1<<(bit&7)}let span=0x1_0000u64-self.timer_base[n]as u64;let unit=if ctl&4!=0&&n>0{span}else{span*[1u64,64,256,1024][(ctl&3)as usize]};if self.timer_reload[n]!=self.timer_base[n]{self.timer_start[n]+=unit;self.timer_total[n]+=1;self.timer_base[n]=self.timer_reload[n]}else{let local=over-self.timer_total[n];self.timer_start[n]+=unit*local;self.timer_total[n]+=local}self.timer_seen[n]=self.timer_overflows(n)}}}
     fn gpio_off(&self,a:u32)->Option<u32>{if !self.has_gpio||!matches!(a>>24,0x08..=0x0d){return None}let o=a.wrapping_sub(0x0800_0000)&0x01ff_ffff;if(0xc4..=0xc9).contains(&o){Some(o)}else{None}}
+    fn detect_save(data:&[u8])->(bool,u8){let flash_1m=data.windows(9).any(|w|w==b"FLASH1M_V");let flash=flash_1m||data.windows(10).any(|w|w==b"FLASH512_V")||data.windows(7).any(|w|w==b"FLASH_V");(flash_1m,if data.windows(8).any(|w|w==b"EEPROM_V"){2}else if flash{1}else if data.windows(6).any(|w|w==b"SRAM_V"){3}else{0})}
     fn bcd(v:u64)->u8{((v/10)<<4|v%10)as u8}
     fn unbcd(v:u8)->u64{((v>>4)as u64)*10+(v&15)as u64}
-    fn rtc_now_regs(&self)->[u8;7]{let leap=|y:u64|y%4==0;let md=[31u64,28,31,30,31,30,31,31,30,31,30,31];let yy=Self::unbcd(self.rtc_regs[0]).min(99);let mon=Self::unbcd(self.rtc_regs[1]).clamp(1,12);let day=Self::unbcd(self.rtc_regs[2]).max(1);let mut base_days=0;for y in 0..yy{base_days+=if leap(y){366}else{365}}for m in 1..mon{base_days+=md[m as usize-1]+if m==2&&leap(yy){1}else{0}}base_days+=day-1;let mut hour=Self::unbcd(self.rtc_regs[4]&0x3f).min(23);if self.rtc_control&0x40==0{hour%=12;if self.rtc_regs[4]&0x40!=0{hour+=12}}let base_sec=base_days*86400+hour*3600+Self::unbcd(self.rtc_regs[5]).min(59)*60+Self::unbcd(self.rtc_regs[6]).min(59);let elapsed=self.cycles.saturating_sub(self.rtc_set_cycle)/16_777_216;let total=base_sec+elapsed;let days=total/86400;let mut d=days%36_525;let mut y=0;while y<99{let n=if leap(y){366}else{365};if d<n{break}d-=n;y+=1}let mut m=1;loop{let n=md[m-1]+if m==2&&leap(y){1}else{0};if d<n{break}d-=n;m+=1}let tod=total%86400;let h=tod/3600;let hour_out=if self.rtc_control&0x40!=0{Self::bcd(h)|if h>=12{0x40}else{0}}else{Self::bcd(h%12)|if h>=12{0x40}else{0}};[Self::bcd(y),Self::bcd(m as u64),Self::bcd(d+1),((self.rtc_regs[3]as u64+days.saturating_sub(base_days))%7)as u8,hour_out,Self::bcd(tod/60%60),Self::bcd(tod%60)]}
+    fn rtc_now_regs(&self)->[u8;7]{let leap=|y:u64|y%4==0;let md=[31u64,28,31,30,31,30,31,31,30,31,30,31];let yy=Self::unbcd(self.rtc_regs[0]).min(99);let mon=Self::unbcd(self.rtc_regs[1]).clamp(1,12);let day=Self::unbcd(self.rtc_regs[2]).max(1);let mut base_days=0;for y in 0..yy{base_days+=if leap(y){366}else{365}}for m in 1..mon{base_days+=md[m as usize-1]+if m==2&&leap(yy){1}else{0}}base_days+=day-1;let mut hour=Self::unbcd(self.rtc_regs[4]&0x3f).min(23);if self.rtc_control&0x40==0{hour%=12;if self.rtc_regs[4]&0x80!=0{hour+=12}}let base_sec=base_days*86400+hour*3600+Self::unbcd(self.rtc_regs[5]).min(59)*60+Self::unbcd(self.rtc_regs[6]).min(59);let elapsed=self.cycles.saturating_sub(self.rtc_set_cycle)/16_777_216;let total=base_sec+elapsed;let days=total/86400;let mut d=days%36_525;let mut y=0;while y<99{let n=if leap(y){366}else{365};if d<n{break}d-=n;y+=1}let mut m=1;loop{let n=md[m-1]+if m==2&&leap(y){1}else{0};if d<n{break}d-=n;m+=1}let tod=total%86400;let h=tod/3600;let hour_out=if self.rtc_control&0x40!=0{Self::bcd(h)|if h>=12{0x80}else{0}}else{Self::bcd(h%12)|if h>=12{0x80}else{0}};[Self::bcd(y),Self::bcd(m as u64),Self::bcd(d+1),((self.rtc_regs[3]as u64+days.saturating_sub(base_days))%7)as u8,hour_out,Self::bcd(tod/60%60),Self::bcd(tod%60)]}
     fn rtc_start_command(&mut self,c:u8){let mut kind=4;let mut read=false;if c&15==6{let q=(c>>4)&7;read=c&0x80!=0;kind=match q{0=>0,4=>1,2=>2,6=>3,_=>4}}else if c&0xf0==0x60{let q=c&7;read=q&1!=0;kind=match q{0|1=>0,2|3=>1,4|5=>2,_=>3}}self.rtc_kind=kind;self.rtc_in=0;self.rtc_in_bits=0;self.rtc_expect=match kind{1=>1,2=>7,3=>3,_=>0};if kind==0{if c&1==0{self.rtc_control=0;self.rtc_regs=[0,1,1,0,0,0,0];self.rtc_set_cycle=self.cycles}return}if read{let now=self.rtc_now_regs();self.rtc_out=match kind{1=>self.rtc_control as u64,2=>now.iter().enumerate().fold(0,|a,(i,&b)|a|((b as u64)<<(i*8))),3=>now[4..7].iter().enumerate().fold(0,|a,(i,&b)|a|((b as u64)<<(i*8))),_=>u64::MAX};self.rtc_out_bits=match kind{1=>8,2=>56,3=>24,_=>8};self.rtc_expect=0}}
     fn rtc_finish_write(&mut self){match self.rtc_kind{1=>self.rtc_control=self.rtc_in as u8&0x6a,2=>{for i in 0..7{self.rtc_regs[i]=(self.rtc_in>>(i*8))as u8}self.rtc_set_cycle=self.cycles},3=>{let now=self.rtc_now_regs();self.rtc_regs=now;for i in 0..3{self.rtc_regs[i+4]=(self.rtc_in>>(i*8))as u8}self.rtc_set_cycle=self.cycles},_=>{}}self.rtc_expect=0}
     fn rtc_gpio_edge(&mut self,old:u8,new:u8){let old_cs=old&4!=0;let cs=new&4!=0;if !old_cs&&cs{self.rtc_cmd=0;self.rtc_cmd_bits=0;self.rtc_out=0;self.rtc_out_bits=0;self.rtc_in=0;self.rtc_in_bits=0;self.rtc_expect=0;self.rtc_sio=0}if !cs{self.rtc_cmd_bits=0;self.rtc_out_bits=0;return}let rising=old&1==0&&new&1!=0;let falling=old&1!=0&&new&1==0;if rising&&self.gpio_dir&2!=0{let bit=(new>>1)&1;if self.rtc_cmd_bits<8{self.rtc_cmd|=bit<<self.rtc_cmd_bits;self.rtc_cmd_bits+=1;if self.rtc_cmd_bits==8{self.rtc_start_command(self.rtc_cmd)}}else if self.rtc_expect!=0{self.rtc_in|=(bit as u64)<<self.rtc_in_bits;self.rtc_in_bits+=1;if self.rtc_in_bits==self.rtc_expect*8{self.rtc_finish_write()}}}if falling&&self.gpio_dir&2==0{if self.rtc_out_bits!=0{self.rtc_sio=self.rtc_out as u8&1;self.rtc_out>>=1;self.rtc_out_bits-=1}else{self.rtc_sio=1}}}
-    fn gpio_read8(&self,a:u32)->Option<u8>{let o=self.gpio_off(a)?;if self.gpio_ctrl&1==0{return None}Some(match o{0xc4=>(self.gpio_data&self.gpio_dir&15)|if self.gpio_dir&2==0{self.rtc_sio<<1}else{0},0xc6=>self.gpio_dir&15,0xc8=>self.gpio_ctrl&1,_=>0})}
-    fn gpio_write16(&mut self,a:u32,v:u16)->bool{let Some(o)=self.gpio_off(a&!1)else{return false};match o{0xc4=>{let old=self.gpio_data;self.gpio_data=v as u8&15;self.rtc_gpio_edge(old,self.gpio_data)},0xc6=>self.gpio_dir=v as u8&15,0xc8=>self.gpio_ctrl=v as u8&1,_=>return false}true}
+    fn solar_gpio_edge(&mut self,old:u8,new:u8){if !self.has_solar{return}if self.gpio_dir&2!=0&&new&2!=0{self.solar_count=0}else if self.gpio_dir&1!=0&&new&2==0&&old&1==0&&new&1!=0{self.solar_count=self.solar_count.saturating_add(1).min(256)}}
+    fn gyro_gpio_edge(&mut self,old:u8,new:u8){if !self.has_gyro{return}if self.gpio_dir&1!=0&&old&1!=0&&new&1==0{self.gyro_bits=16}if self.gpio_dir&2!=0&&old&2==0&&new&2!=0&&self.gyro_bits!=0{self.gyro_bits-=1}self.rumble_on=self.gpio_dir&8!=0&&new&8!=0}
+    fn gpio_read8(&self,a:u32)->Option<u8>{let o=self.gpio_off(a)?;if self.gpio_ctrl&1==0{return None}Some(match o{0xc4=>(self.gpio_data&self.gpio_dir&15)|if self.gpio_dir&2==0{self.rtc_sio<<1}else{0}|if self.has_solar&&self.gpio_dir&8==0&&self.solar_count>=0x80{8}else{0}|if self.has_gyro&&self.gpio_dir&4==0&&self.gyro_bits!=0&&(0x06c0>>(self.gyro_bits-1))&1!=0{4}else{0},0xc6=>self.gpio_dir&15,0xc8=>self.gpio_ctrl&1,_=>0})}
+    fn gpio_write16(&mut self,a:u32,v:u16)->bool{let Some(o)=self.gpio_off(a&!1)else{return false};match o{0xc4=>{let old=self.gpio_data;self.gpio_data=v as u8&15;self.solar_gpio_edge(old,self.gpio_data);self.gyro_gpio_edge(old,self.gpio_data);self.rtc_gpio_edge(old,self.gpio_data)},0xc6=>self.gpio_dir=v as u8&15,0xc8=>self.gpio_ctrl=v as u8&1,_=>return false}true}
     fn io16_raw(&self,i:usize)->u16{u16::from_le_bytes([self.io[i],self.io[i+1]])}
     fn io32_raw(&self,i:usize)->u32{u32::from_le_bytes(self.io[i..i+4].try_into().unwrap())}
-    fn read8(&self, a:u32)->u8 { match a>>24 {
+    fn read8(&self, a:u32)->u8 {if a>>24==4{let i=(a&0x00ff_ffff)as usize;match i{0x62|0x68=>return self.io[i]&0xc0,0x72|0x78=>return 0,0x73=>return self.io[i]&0xe0,_=>{}}}match a>>24 {
         0x00 =>if a>=0x4000{(self.open_bus>>((a&3)*8))as u8}else if self.bios_hle||self.r[15]<0x4000{BIOS[a as usize]}else{(self.bios_latch>>((a&3)*8))as u8},
         0x02 =>if self.memctl&1!=0{(self.open_bus>>((a&3)*8))as u8}else if self.memctl&0x20!=0{self.ewram[(a as usize)&0x3ffff]}else{self.iwram[(a as usize)&0x7fff]}, 0x03=>if self.memctl&1!=0{(self.open_bus>>((a&3)*8))as u8}else{self.iwram[(a as usize)&0x7fff]},
         0x04=>{let raw=(a&0x00ff_ffff)as usize;if (raw&0xffff)&!3==0x800{return(self.memctl>>((a&3)*8))as u8}if raw>=0x400{return(self.open_bus>>((a&3)*8))as u8}let i=raw;if matches!(i,0x4c|0x4d|0x54|0x55){return 0}if(0x10..=0x47).contains(&i){return(self.open_bus>>((a&3)*8))as u8}let f=i&!3;if matches!(f,0x58|0x5c|0x8c|0xa8|0xac|0x12c|0x138|0x13c)||(0xe0..=0xfc).contains(&f)||(0x110..=0x11c).contains(&f)||(0x144..=0x14c).contains(&f)||(0x15c..=0x1fc).contains(&f)||(0x20c..=0x2fc).contains(&f)||(0x304..=0x3fc).contains(&f){return(self.open_bus>>((a&3)*8))as u8}if(0xa0..0xa8).contains(&i){return(self.open_bus>>((a&3)*8))as u8}if(0xb0..0xe0).contains(&i){let q=(i-0xb0)%12;if q<8{return(self.open_bus>>((a&3)*8))as u8}if q<10{return 0}}let line=if self.in_vblank{160}else{((self.cycles%FRAME_CYCLES)/1232)as u8};if(0x100..0x110).contains(&i)&&i%4<2{let v=self.timer_value((i-0x100)/4);if i%4==0{v as u8}else{(v>>8)as u8}}else{match i{6=>line,7=>0,0x90..=0x9f=>{let bank=((self.io[0x70]>>6)&1)^1;self.wave_ram[bank as usize*16+i-0x90]},0x88=>self.io[0x88]&0xfe,0x89=>self.io[0x89]&0xc3,0x84=>self.io[0x84]&0x80|(self.psg_active[0]as u8)|((self.psg_active[1]as u8)<<1)|((self.wave_active as u8)<<2)|((self.noise_active as u8)<<3),4=>{let dot=(self.cycles%1232)as u16;let cmp=self.io[5];(self.io[4]&0xf8)|if line>=160{1}else{0}|if dot>=960{2}else{0}|if line==cmp{4}else{0}},_=>self.io.get(i).copied().unwrap_or(0)}}}, 0x05=>self.palette[(a as usize)&0x3ff],
         0x06=>self.vram[Self::map_vram(a)], 0x07=>self.oam[(a as usize)&0x3ff],
         0x08..=0x0d=>if let Some(v)=self.gpio_read8(a){v}else if self.save_kind==2&&self.is_eeprom_addr(a){if self.cycles>=self.eeprom_busy{1}else{0}}else{let o=(a as usize)&0x01ff_ffff;if o<self.rom_len{self.rom[o]}else if self.rom_len!=0&&self.rom[0xac]==b'F'{self.rom[o%self.rom_len]}else{let h=((a>>1)&0xffff)as u16;(h>>((a&1)*8))as u8}},
-        0x0e|0x0f=>{let q=(a as usize)&0xffff;if self.save_kind==2{0xff}else if self.save_kind==1&&self.flash_id{match q{0=>if self.flash_1m{0xc2}else{0x32},1=>if self.flash_1m{0x09}else{0x1b},_=>0xff}}else{self.sram[if self.save_kind==1{self.flash_bank*0x10000+q}else if self.save_kind==3{q&0x7fff}else{q}]}}, _=>(self.open_bus>>((a&3)*8))as u8 }
+        0x0e|0x0f=>{let t=a&0x00ff_ff00;if self.has_tilt{match t{0x008200=>return 0x92,0x008300=>return 0x83,0x008400=>return 0xa0,0x008500=>return 0x03,_=>{}}}let q=(a as usize)&0xffff;if self.save_kind==2{0xff}else if self.save_kind==1&&self.flash_id{match q{0=>if self.flash_1m{0xc2}else{0x32},1=>if self.flash_1m{0x09}else{0x1b},_=>0xff}}else{self.sram[if self.save_kind==1{self.flash_bank*0x10000+q}else if self.save_kind==3{q&0x7fff}else{q}]}}, _=>(self.open_bus>>((a&3)*8))as u8 }
     }
     fn read16(&self,a:u32)->u16 {if self.save_kind==2&&self.is_eeprom_addr(a){self.read8(a)as u16}else if matches!(a>>24,0x0e|0x0f){let b=self.read8(a);u16::from_le_bytes([b,b])}else{u16::from_le_bytes([self.read8(a),self.read8(a+1)])}}
     fn read32(&self,a:u32)->u32 {if self.save_kind==2&&self.is_eeprom_addr(a){let b=self.read8(a)as u32;b|(b<<16)}else if matches!(a>>24,0x0e|0x0f){let b=self.read8(a)as u32;b*0x0101_0101}else{let b=a&!3;let v=u32::from_le_bytes([self.read8(b),self.read8(b+1),self.read8(b+2),self.read8(b+3)]);v.rotate_right((a&3)*8)}}
     fn load16(&self,a:u32)->u32{self.read16(a&!1).rotate_right((a&1)*8)as u32}
     fn load16s(&self,a:u32)->u32{if a&1!=0{self.read8(a)as i8 as i32 as u32}else{self.read16(a)as i16 as i32 as u32}}
-    fn write8(&mut self,a:u32,v:u8){if a>>24==4&&(0x60..=0x81).contains(&((a&0x00ff_ffff)as usize))&&self.io[0x84]&0x80==0{return}let v=if a==0x0400_0000&&self.r[15]>=0x4000{(v&!8)|(self.io[0]&8)}else{v};match a>>24 {
+    fn write8(&mut self,a:u32,v:u8){if a>>24==4&&(0x60..=0x81).contains(&((a&0x00ff_ffff)as usize))&&self.io[0x84]&0x80==0{return}let v=match a{0x0400_0073=>v&0xe0,0x0400_0078=>v&0x3f,_=>v};let v=if a==0x0400_0000&&self.r[15]>=0x4000{(v&!8)|(self.io[0]&8)}else{v};match a>>24 {
         0x02=>if self.memctl&1==0{if self.memctl&0x20!=0{self.ewram[(a as usize)&0x3ffff]=v}else{self.iwram[(a as usize)&0x7fff]=v}}, 0x03=>if self.memctl&1==0{self.iwram[(a as usize)&0x7fff]=v},
         0x04=>{let raw=(a&0x00ff_ffff)as usize;if (raw&0xffff)&!3==0x800{let s=(a&3)*8;self.memctl=(self.memctl&!(0xff<<s))|((v as u32)<<s);self.memctl&=0xff00_002f;return}if raw>=0x400{return}let i=raw;if i<self.io.len(){let old=self.io[i];let stopped=if(0x102..0x110).contains(&i)&&i%4==2&&old&0x80!=0&&v&0x80==0{let n=(i-0x102)/4;Some((n,self.timer_value(n),self.timer_overflows(n)))}else{None};if i<2{self.last_dispcnt_pc=self.r[15];self.dispcnt_writes+=1}if i>=0xb3&&i<=0xd7&&(i-0xb3)%12==0{let ch=(i-0xb3)/12;self.dma_src_writes[ch]+=1;self.dma_src_pc[ch]=self.r[15]}if(0x90..=0x9f).contains(&i){let bank=((self.io[0x70]>>6)&1)^1;self.wave_ram[bank as usize*16+i-0x90]=v}if i==0x202||i==0x203{self.io[i]&=!v}else if i!=0x130&&i!=0x131&&i!=0x301&&!((0x103..0x110).contains(&i)&&i%4==3){self.io[i]=v;if i==2{self.io[i]&=1}if i==3{self.io[i]=0}if i==4{self.io[i]&=0x38}if matches!(i,8|10|12|14){self.io[i]&=0xcf}if matches!(i,9|11){self.io[i]&=0xdf}if matches!(i,0x48|0x49|0x4a|0x4b){self.io[i]&=0x3f}if i==0x51{self.io[i]&=0x3f}if matches!(i,0x52|0x53){self.io[i]&=0x1f}if i==0x54{self.io[i]&=0x1f}if i==0x55{self.io[i]=0}if(0x102..0x110).contains(&i)&&i%4==2{self.io[i]&=0xc7}if i==0x88{self.io[i]&=0xfe}if i==0x89{self.io[i]&=0xc3}if i==0x80{self.io[i]&=0x77}if i==0x82{self.io[i]&=0x0f}if i==0x84{self.io[i]&=0x80}if i==0x85{self.io[i]=0}if i==0x60{self.io[i]&=0x7f}if matches!(i,0x65|0x6d|0x75){self.io[i]&=0xc7}if i==0x70{self.io[i]&=0xe0}if i==0x7d{self.io[i]&=0xc0}if matches!(i,0x61|0x66|0x67|0x6a|0x6b|0x6e|0x6f|0x71|0x76|0x77|0x7a|0x7b|0x7e|0x7f){self.io[i]=0}if i==0x128{self.io[i]=(self.io[i]&0x8b)|4}if i==0x129{self.io[i]&=0x7f}if i==0x133{self.io[i]&=0xc3}if i==0x135{self.io[i]&=0xc1}if i==0x201{self.io[i]&=0x3f}if i==0x205{self.io[i]&=0x7f}if i==0x208{self.io[i]&=1}if i==0x209{self.io[i]=0}if i==0x300{self.io[i]&=1}if(0xb0..0xe0).contains(&i){let ch=(i-0xb0)/12;let q=(i-0xb0)%12;match q{3=>self.io[i]&=if ch==0{7}else{15},7=>self.io[i]&=if ch==3{15}else{7},9 if ch<3=>self.io[i]&=0x3f,10=>self.io[i]&=0xe0,11 if ch<3=>self.io[i]&=0xf7,_=>{}}}}if matches!(i,0x134|0x135)&&self.io[0x135]&0x80!=0{self.sio_end=0}if matches!(i,0x128|0x129){if self.io[0x129]&0x20!=0{self.io[0x128]&=0x83}else{self.io[0x128]=(self.io[0x128]&0x8b)|4}if self.io[0x135]&0x80==0&&self.io[0x129]&0x20==0&&self.io[0x128]&0x81==0x81{let bits=if self.io[0x129]&0x10!=0{32}else{8};let div=if self.io[0x128]&2!=0{8}else{64};self.sio_end=self.cycles+bits*div}else{self.sio_end=0}}if i==0x301{self.halted=true;if v&0x80!=0{self.halt_mask=0x3080;self.halt_intr=true;self.halt_stop=true}else{self.halt_intr=false;self.halt_stop=false}}if i==0x60&&old&8!=0&&v&8==0&&self.psg_sweep_neg{self.psg_active[0]=false}if i==0x63&&v&0xf8==0{self.psg_active[0]=false}if i==0x69&&v&0xf8==0{self.psg_active[1]=false}if i==0x70&&v&0x80==0{self.wave_active=false}if i==0x79&&v&0xf8==0{self.noise_active=false}if i==0x84&&v&0x80==0{self.psg_active=[false;2];self.wave_active=false;self.noise_active=false;self.io[0x60..0x82].fill(0)}if(i==0x65||i==0x6d)&&v&0x80!=0{let q=if i==0x65{0}else{1};self.psg_phase[q]=0;self.psg_active[q]=self.io[0x63+q*6]&0xf8!=0;self.psg_env_vol[q]=self.io[0x63+q*6]>>4;self.psg_env_count[q]=0;self.psg_length[q]=64-(self.io[0x62+q*6]&63)as u16;if q==0{self.psg_sweep_freq=self.read16(0x0400_0064)&0x7ff;self.psg_sweep_count=0;self.psg_sweep_neg=false;let sw=self.io[0x60];let shift=sw&7;if sw>>4&7!=0&&shift!=0&&sw&8==0&&self.psg_sweep_freq+(self.psg_sweep_freq>>shift)>0x7ff{self.psg_active[0]=false}}self.io[i]&=!0x80}if i==0x75&&v&0x80!=0{self.wave_phase=0;self.wave_active=self.io[0x70]&0x80!=0;self.psg_length[2]=256-self.io[0x72]as u16;self.io[i]&=!0x80}if i==0x7d&&v&0x80!=0{self.noise_phase=0;self.noise_lfsr=0x7fff;self.noise_active=self.io[0x79]&0xf8!=0;self.psg_env_vol[3]=self.io[0x79]>>4;self.psg_env_count[3]=0;self.psg_length[3]=64-(self.io[0x78]&63)as u16;self.io[i]&=!0x80}if i==0x83{if v&8!=0{self.fifo_a.clear();self.fifo_phase[0]=0;self.fifo_hold[0]=0;self.io[i]&=!8}if v&0x80!=0{self.fifo_b.clear();self.fifo_phase[1]=0;self.fifo_hold[1]=0;self.io[i]&=!0x80}}if(0x100..0x110).contains(&i){let n=(i-0x100)/4;let q=i%4;if q<2{self.timer_reload[n]=u16::from_le_bytes([self.io[0x100+n*4],self.io[0x101+n*4]]);if self.io[0x102+n*4]&0x80==0{self.timer_base[n]=self.timer_reload[n]}}else if q==2{if let Some((_,value,events))=stopped{self.timer_base[n]=value;self.timer_start[n]=self.cycles;self.timer_total[n]=events;self.timer_seen[n]=events}if old&0x80==0&&v&0x80!=0{self.timer_base[n]=self.timer_reload[n];self.timer_start[n]=if v&4!=0&&n>0{self.timer_overflows(n-1)}else{self.cycles};self.timer_seen[n]=self.timer_total[n]}}}if(0xa0..=0xa3).contains(&i){if self.fifo_a.len()<32{self.fifo_a.push_back(v as i8)}}else if(0xa4..=0xa7).contains(&i){if self.fifo_b.len()<32{self.fifo_b.push_back(v as i8)}}if i>=0xbb&&i<=0xdf&&(i-0xbb)%12==0&&old&0x80==0&&v&0x80!=0{let ch=(i-0xbb)/12;let base=0xb0+ch*12;self.dma_src_cur[ch]=u32::from_le_bytes(self.io[base..base+4].try_into().unwrap());self.dma_dst_cur[ch]=u32::from_le_bytes(self.io[base+4..base+8].try_into().unwrap());self.run_dma(ch,0)}}},
         0x05=>{let i=(a as usize)&0x3fe;self.palette[i]=v;self.palette[i+1]=v},0x06=>{let i=Self::map_vram(a)&!1;let mode=self.io[0]&7;let obj=if(3..=5).contains(&mode){0x14000}else{0x10000};if i<obj{self.vram[i]=v;self.vram[i+1]=v}},
-        0x07=>{},0x0e|0x0f=>if self.save_kind==2{}else if self.save_kind==1{self.write_save(a,v)}else{let q=(a as usize)&if self.save_kind==3{0x7fff}else{0xffff};self.sram[q]=v},_=>{} }
+        0x07=>{},0x0e|0x0f=>if self.has_tilt&&a&0x00ff_ff00==0x008000&&v==0x55{self.tilt_stage=1}else if self.has_tilt&&a&0x00ff_ff00==0x008100&&v==0xaa&&self.tilt_stage==1{self.tilt_stage=0}else if self.save_kind==2{}else if self.save_kind==1{self.write_save(a,v)}else{let q=(a as usize)&if self.save_kind==3{0x7fff}else{0xffff};self.sram[q]=v},_=>{} }
     }
     fn write_save(&mut self,a:u32,v:u8){let q=(a as usize)&0xffff;if v==0xf0{self.flash_id=false;self.flash_stage=0;return}match self.flash_stage{0=>if q==0x5555&&v==0xaa{self.flash_stage=1},1=>self.flash_stage=if q==0x2aaa&&v==0x55{2}else{0},2=>{self.flash_stage=0;if q==0x5555{match v{0x90=>self.flash_id=true,0xa0=>self.flash_stage=3,0x80=>self.flash_stage=4,0xb0 if self.flash_1m=>self.flash_stage=7,_=>{}}}},3=>{self.sram[self.flash_bank*0x10000+q]&=v;self.flash_stage=0},4=>self.flash_stage=if q==0x5555&&v==0xaa{5}else{0},5=>self.flash_stage=if q==0x2aaa&&v==0x55{6}else{0},6=>{if q==0x5555&&v==0x10{self.sram.fill(0xff)}else if v==0x30{let base=self.flash_bank*0x10000+(q&!0xfff);self.sram[base..base+0x1000].fill(0xff)}self.flash_stage=0},7=>{if q==0{self.flash_bank=(v as usize)&1}self.flash_stage=0},_=>self.flash_stage=0}}
     fn write16(&mut self,a:u32,v:u16){let a=a&!1;if self.gpio_write16(a,v){return}let b=v.to_le_bytes();match a>>24{0x05=>{let i=(a as usize)&0x3fe;self.palette[i]=b[0];self.palette[i+1]=b[1]},0x06=>{let i=Self::map_vram(a)&!1;self.vram[i]=b[0];self.vram[i+1]=b[1]},0x07=>{let i=(a as usize)&0x3fe;self.oam[i]=b[0];self.oam[i+1]=b[1]},0x0e|0x0f=>self.write8(a,b[0]),_=>{self.write8(a,b[0]);self.write8(a+1,b[1])}}if a==0x0400_0128&&self.io[0x129]&0x30==0x20&&self.io[0x128]&0x80!=0&&self.io[0x128]&4==0{self.io[0x120..0x128].fill(0xff);let baud=[1748u64,437,291,146][(self.io[0x128]&3)as usize];self.sio_end=self.cycles+18*baud}}
     fn write32(&mut self,a:u32,v:u32){let a=a&!3;if matches!(a>>24,0x0e|0x0f){self.write8(a,v as u8)}else{self.write16(a,v as u16);self.write16(a+2,(v>>16)as u16)}}
-    fn eeprom_dma(&mut self,src:u32,dst:u32,count:u32)->bool{if self.save_kind!=2{return false}if self.is_eeprom_addr(dst){let bits:Vec<u8>=(0..count).map(|i|(self.read16(src+i*2)&1)as u8).collect();if count==9||count==17{let ab=count as usize-3;let mut a=0usize;for b in&bits[2..2+ab]{a=(a<<1)|*b as usize}self.eeprom_addr=(a*8)&0x1fff}else if count==73||count==81{let ab=count as usize-67;let mut a=0usize;for b in&bits[2..2+ab]{a=(a<<1)|*b as usize}let base=(a*8)&0x1fff;for j in 0..8{let mut v=0u8;for k in 0..8{v=(v<<1)|bits[2+ab+j*8+k]}self.sram[base+j]=v}self.eeprom_busy=self.cycles+108_368}true}else if self.is_eeprom_addr(src){for i in 0..count{let bit=if i<4{0}else{let q=(i-4)as usize;let v=self.sram[(self.eeprom_addr+q/8)&0x1fff];(v>>(7-q%8))&1};self.write16(dst+i*2,bit as u16)}true}else{false}}
+    fn eeprom_dma(&mut self,src:u32,dst:u32,count:u32)->bool{if self.save_kind!=2{return false}if self.is_eeprom_addr(dst){let bits:Vec<u8>=(0..count).map(|i|(self.read16(src+i*2)&1)as u8).collect();if(count==9||count==17)&&bits[0..2]==[1,1]&&bits[count as usize-1]==0{let ab=count as usize-3;let mut a=0usize;for b in&bits[2..2+ab]{a=(a<<1)|*b as usize}self.eeprom_addr=(a*8)&0x1fff}else if(count==73||count==81)&&bits[0..2]==[1,0]&&bits[count as usize-1]==0{let ab=count as usize-67;let mut a=0usize;for b in&bits[2..2+ab]{a=(a<<1)|*b as usize}let base=(a*8)&0x1fff;for j in 0..8{let mut v=0u8;for k in 0..8{v=(v<<1)|bits[2+ab+j*8+k]}self.sram[base+j]=v}self.eeprom_busy=self.cycles+108_368}true}else if self.is_eeprom_addr(src){for i in 0..count{let bit=if i<4{0}else{let q=(i-4)as usize;let v=self.sram[(self.eeprom_addr+q/8)&0x1fff];(v>>(7-q%8))&1};self.write16(dst+i*2,bit as u16)}true}else{false}}
     fn hblank_dma_write_blocked(&self,dst:u32)->bool{if self.read16(0x0400_0000)&0x20!=0{return false}if dst>>24==7{return true}if dst>>24!=6{return false}let mode=self.io[0]&7;let obj=if(3..=5).contains(&mode){0x14000}else{0x10000};Self::map_vram(dst)>=obj}
     fn run_dma(&mut self,ch:usize,timing:u16){
         let base=0xb0+ch*12;let ctl=u16::from_le_bytes([self.io[base+10],self.io[base+11]]);
@@ -150,7 +153,7 @@ impl Gba {
     }
     fn operand2(&self,op:u32)->u32{self.operand2_c(op).0}
     fn step_arm(&mut self,op:u32){let pc=self.r[15];self.r[15]=pc.wrapping_add(8);if !self.cond(op>>28){self.r[15]=pc+4;return}
-        if op&0x0fff_fff0==0x012f_ff10 {let x=self.r[(op&15)as usize];self.cpsr=(self.cpsr&!0x20)|((x&1)<<5);self.r[15]=x&!1;return}
+        if op&0x0fff_fff0==0x012f_ff10 {let x=self.r[(op&15)as usize];self.cpsr=(self.cpsr&!0x20)|((x&1)<<5);self.r[15]=x&if x&1!=0{!1}else{!3};return}
         if op&0x0f00_0000==0x0f00_0000{self.swi((op&255)as u8);if !self.swi_jump{self.r[15]=pc+4}return}
         if op&0x0fbf_0fff==0x010f_0000{let rd=((op>>12)&15)as usize;let bank=Self::mode_bank(self.cpsr);self.r[rd]=if op&0x0040_0000!=0{self.spsr[bank]}else{self.cpsr};self.r[15]=pc+4;return}
         if op&0x0fb0_fff0==0x0120_f000||op&0x0fb0_f000==0x0320_f000{let v=if op>>25&1!=0{let x=op&255;x.rotate_right(((op>>8)&15)*2)}else{self.r[(op&15)as usize]};let fields=(op>>16)&15;let mut mask=0;if fields&1!=0{mask|=0xff}if fields&2!=0{mask|=0xff00}if fields&4!=0{mask|=0xff0000}if fields&8!=0{mask|=0xff000000}mask&=0xf000_00ff;if op&0x0040_0000!=0{let bank=Self::mode_bank(self.cpsr);if bank!=0{self.spsr[bank]=(self.spsr[bank]&!mask)|(v&mask)}}else{if self.cpsr&31==0x10{mask&=0xf000_0000}self.set_cpsr_masked(v,mask)}self.r[15]=pc+4;return}
@@ -185,7 +188,7 @@ impl Gba {
             7=>{self.cycles+=1;let n=b&31;let r=a.rotate_right(n);self.r[rd]=r;self.set_nz(r);if b&255!=0{self.set_c(r>>31!=0)}},
             8=>self.set_nz(a&b),9=>{let r=0u32.wrapping_sub(b);self.r[rd]=r;self.set_sub_flags(0,b,r)},10=>{let r=a.wrapping_sub(b);self.set_sub_flags(a,b,r)},11=>{let r=a.wrapping_add(b);self.set_add_flags(a,b,r)},
             12=>{self.r[rd]=a|b;self.set_nz(self.r[rd])},13=>{self.cycles+=Self::mul_cycles(b);self.r[rd]=a.wrapping_mul(b);self.set_nz(self.r[rd])},14=>{self.r[rd]=a&!b;self.set_nz(self.r[rd])},15=>{self.r[rd]=!b;self.set_nz(self.r[rd])},_=>{}}
-        } else if op&0xfc00==0x4400 {let rs=((op>>3)&15)as usize;let rd=((op&7)|((op>>4)&8))as usize;match(op>>8)&3{0=>{self.r[rd]=self.r[rd].wrapping_add(self.r[rs]);if rd==15{self.r[15]&=!1;wrote_pc=true}},1=>{let r=self.r[rd].wrapping_sub(self.r[rs]);self.set_sub_flags(self.r[rd],self.r[rs],r)},2=>{self.r[rd]=self.r[rs];if rd==15{self.r[15]&=!1;wrote_pc=true}},_=>{let x=self.r[rs];self.cpsr=(self.cpsr&!0x20)|((x&1)<<5);self.r[15]=x&!1;wrote_pc=true}}
+        } else if op&0xfc00==0x4400 {let rs=((op>>3)&15)as usize;let rd=((op&7)|((op>>4)&8))as usize;match(op>>8)&3{0=>{self.r[rd]=self.r[rd].wrapping_add(self.r[rs]);if rd==15{self.r[15]&=!1;wrote_pc=true}},1=>{let r=self.r[rd].wrapping_sub(self.r[rs]);self.set_sub_flags(self.r[rd],self.r[rs],r)},2=>{self.r[rd]=self.r[rs];if rd==15{self.r[15]&=!1;wrote_pc=true}},_=>{let x=self.r[rs];self.cpsr=(self.cpsr&!0x20)|((x&1)<<5);self.r[15]=x&if x&1!=0{!1}else{!3};wrote_pc=true}}
         } else if op&0xf800==0x4800 {let rd=((op>>8)&7)as usize;let a=((pc+4)&!3)+((op&255)as u32)*4;self.cycles+=self.data_cycles(a,true)+1;self.r[rd]=self.read32(a)
         } else if op&0xf000==0x5000 {let rd=(op&7)as usize;let rb=((op>>3)&7)as usize;let ro=((op>>6)&7)as usize;let a=self.r[rb].wrapping_add(self.r[ro]);let ty=(op>>9)&7;self.cycles+=self.data_cycles(a,matches!(ty,0|4))+if ty>=3{1}else{0};match ty{0=>self.write32(a,self.r[rd]),1=>self.write16(a,self.r[rd]as u16),2=>self.write8(a,self.r[rd]as u8),3=>self.r[rd]=self.read8(a)as i8 as i32 as u32,4=>self.r[rd]=self.read32(a),5=>self.r[rd]=self.load16(a),6=>self.r[rd]=self.read8(a)as u32,_=>self.r[rd]=self.load16s(a)}
         } else if op&0xe000==0x6000 {let rd=(op&7)as usize;let rb=((op>>3)&7)as usize;let load=op&0x0800!=0;let byte=op&0x1000!=0;let n=((op>>6)&31)as u32;let a=self.r[rb]+if byte{n}else{n*4};self.cycles+=self.data_cycles(a,!byte)+if load{1}else{0};if load{self.r[rd]=if byte{self.read8(a)as u32}else{self.read32(a)}}else if byte{self.write8(a,self.r[rd]as u8)}else{self.write32(a,self.r[rd])}
@@ -206,7 +209,7 @@ impl Gba {
     fn vblank_callback(&mut self){if self.read16(0x0400_0200)&1==0||self.read16(0x0400_0208)&1==0||self.read16(0x0400_0004)&8==0{return}self.io[0x202]|=1;self.hardware_irq()}
     fn text_bg_pixel(&self,bg:usize,x:usize,y:usize)->Option<(u16,u16)>{let cnt=self.read16(0x0400_0008+(bg as u32)*2);let mos=self.io16_raw(0x4c);let(mx,my)=if cnt&0x40!=0{(((mos&15)+1)as usize,(((mos>>4)&15)+1)as usize)}else{(1,1)};let sx=(x-x%mx+self.io16_raw(0x10+bg*4)as usize)&511;let sy=(y-y%my+self.io16_raw(0x12+bg*4)as usize)&511;let size=(cnt>>14)&3;let(w,h)=match size{0=>(256,256),1=>(512,256),2=>(256,512),_=>(512,512)};let px=sx%w;let py=sy%h;let block=(px/256)+(py/256)*(w/256);let map=(0x0600_0000+(((cnt>>8)&31)as u32)*0x800+(block as u32)*0x800)+((((py&255)/8)*32+(px&255)/8)as u32)*2;let e=self.read16(map);let mut tx=px&7;let mut ty=py&7;if e&0x400!=0{tx=7-tx}if e&0x800!=0{ty=7-ty}let tile=(e&0x3ff)as u32;let chr=0x0600_0000+(((cnt>>2)&3)as u32)*0x4000;if cnt&0x80!=0{let ix=self.read8(chr+tile*64+(ty*8+tx)as u32)as u16;if ix==0{None}else{Some((self.read16(0x0500_0000+(ix as u32)*2),cnt&3))}}else{let b=self.read8(chr+tile*32+(ty*4+tx/2)as u32);let ix=if tx&1==0{b&15}else{b>>4};if ix==0{None}else{let pal=(e>>12)as u32;Some((self.read16(0x0500_0000+(pal*16+ix as u32)*2),cnt&3))}}}
     fn affine_bg_pixel(&self,bg:usize,x:usize,y:usize)->Option<(u16,u16)>{let cnt=self.read16(0x0400_0008+(bg as u32)*2);let mos=self.io16_raw(0x4c);let(mx,my)=if cnt&0x40!=0{(((mos&15)+1)as usize,(((mos>>4)&15)+1)as usize)}else{(1,1)};let x=x-x%mx;let y=y-y%my;let o=0x20+(bg-2)*0x10;let pa=self.io16_raw(o)as i16 as i32;let pb=self.io16_raw(o+2)as i16 as i32;let pc=self.io16_raw(o+4)as i16 as i32;let pd=self.io16_raw(o+6)as i16 as i32;let sign28=|v:u32|->i32{((v<<4)as i32)>>4};let rx=sign28(self.io32_raw(o+8));let ry=sign28(self.io32_raw(o+12));let mut sx=(rx+pa*x as i32+pb*y as i32)>>8;let mut sy=(ry+pc*x as i32+pd*y as i32)>>8;let size=128i32<<((cnt>>14)&3);if cnt&0x2000!=0{sx=sx.rem_euclid(size);sy=sy.rem_euclid(size)}else if sx<0||sy<0||sx>=size||sy>=size{return None}let map=0x0600_0000+(((cnt>>8)&31)as u32)*0x800;let tiles=(size/8)as u32;let tile=self.read8(map+(sy as u32/8)*tiles+sx as u32/8)as u32;let chr=0x0600_0000+(((cnt>>2)&3)as u32)*0x4000;let ix=self.read8(chr+tile*64+((sy as u32&7)*8)+(sx as u32&7))as u32;if ix==0{None}else{Some((self.read16(0x0500_0000+ix*2),cnt&3))}}
-    fn bitmap_bg_pixel(&self,mode:u16,x:usize,y:usize,dc:u16)->Option<(u16,u16)>{let cnt=self.read16(0x0400_000c);let mos=self.io16_raw(0x4c);let(mx,my)=if cnt&0x40!=0{(((mos&15)+1)as usize,(((mos>>4)&15)+1)as usize)}else{(1,1)};let x=x-x%mx;let y=y-y%my;let pa=self.io16_raw(0x20)as i16 as i32;let pb=self.io16_raw(0x22)as i16 as i32;let pc=self.io16_raw(0x24)as i16 as i32;let pd=self.io16_raw(0x26)as i16 as i32;let sign28=|v:u32|->i32{((v<<4)as i32)>>4};let mut sx=(sign28(self.io32_raw(0x28))+pa*x as i32+pb*y as i32)>>8;let mut sy=(sign28(self.io32_raw(0x2c))+pc*x as i32+pd*y as i32)>>8;let(w,h)=if mode==5{(160,128)}else{(240,160)};if cnt&0x2000!=0{sx=sx.rem_euclid(w);sy=sy.rem_euclid(h)}else if sx<0||sy<0||sx>=w||sy>=h{return None}let page=if mode!=3&&dc&0x10!=0{0xa000}else{0};let c=if mode==4{let ix=self.read8(0x0600_0000+page+(sy*w+sx)as u32)as u32;self.read16(0x0500_0000+ix*2)}else{self.read16(0x0600_0000+page+((sy*w+sx)*2)as u32)};Some((c,cnt&3))}
+    fn bitmap_bg_pixel(&self,mode:u16,x:usize,y:usize,dc:u16)->Option<(u16,u16)>{let cnt=self.read16(0x0400_000c);let mos=self.io16_raw(0x4c);let(mx,my)=if cnt&0x40!=0{(((mos&15)+1)as usize,(((mos>>4)&15)+1)as usize)}else{(1,1)};let x=x-x%mx;let y=y-y%my;let pa=self.io16_raw(0x20)as i16 as i32;let pb=self.io16_raw(0x22)as i16 as i32;let pc=self.io16_raw(0x24)as i16 as i32;let pd=self.io16_raw(0x26)as i16 as i32;let sign28=|v:u32|->i32{((v<<4)as i32)>>4};let sx=(sign28(self.io32_raw(0x28))+pa*x as i32+pb*y as i32)>>8;let sy=(sign28(self.io32_raw(0x2c))+pc*x as i32+pd*y as i32)>>8;let(w,h)=if mode==5{(160,128)}else{(240,160)};if sx<0||sy<0||sx>=w||sy>=h{return None}let page=if mode!=3&&dc&0x10!=0{0xa000}else{0};let c=if mode==4{let ix=self.read8(0x0600_0000+page+(sy*w+sx)as u32)as u32;self.read16(0x0500_0000+ix*2)}else{self.read16(0x0600_0000+page+((sy*w+sx)*2)as u32)};Some((c,cnt&3))}
     fn obj_pixel(&self,x:usize,y:usize,dc:u16,window:bool)->Option<(u16,u16,bool)>{let mut best:Option<(u16,u16,usize,bool)>=None;let dims=[[(8,8),(16,16),(32,32),(64,64)],[(16,8),(32,8),(32,16),(64,32)],[(8,16),(8,32),(16,32),(32,64)]];for n in 0..128{let o=n*8;let a0=u16::from_le_bytes([self.oam[o],self.oam[o+1]]);let a1=u16::from_le_bytes([self.oam[o+2],self.oam[o+3]]);let a2=u16::from_le_bytes([self.oam[o+4],self.oam[o+5]]);if a0&0x0300==0x0200||if window{a0&0x0c00!=0x0800}else{a0&0x0c00==0x0800}{continue}let shape=((a0>>14)&3)as usize;if shape==3{continue}let size=((a1>>14)&3)as usize;let(w,h)=dims[shape][size];let affine=a0&0x0100!=0;let(bw,bh)=if affine&&a0&0x0200!=0{(w*2,h*2)}else{(w,h)};let ox=(a1&0x1ff)as i32;let oy=(a0&0xff)as i32;let mut dx=x as i32-ox;if dx< -256{dx+=512}let mut dy=y as i32-oy;if dy< -128{dy+=256}if dx<0||dy<0||dx>=bw||dy>=bh{continue}if a0&0x1000!=0{let m=self.read16(0x0400_004c);let mx=(((m>>8)&15)+1)as i32;let my=(((m>>12)&15)+1)as i32;dx-=x as i32%mx;dy-=y as i32%my}let(mut px,mut py)=if affine{let ai=((a1>>9)&31)as usize;let param=|k:usize|->i32{let q=ai*32+6+k*8;u16::from_le_bytes([self.oam[q],self.oam[q+1]])as i16 as i32};let cx=dx-bw/2;let cy=dy-bh/2;((param(0)*cx+param(1)*cy+(w/2)*256)>>8,(param(2)*cx+param(3)*cy+(h/2)*256)>>8)}else{(dx,dy)};if px<0||py<0||px>=w||py>=h{continue}if !affine{if a1&0x1000!=0{px=w-1-px}if a1&0x2000!=0{py=h-1-py}}let color256=a0&0x2000!=0;let raw=(a2&0x3ff)as u32;if dc&7>=3&&raw<512{continue}let base=raw&if color256{!1}else{!0};let stride=if dc&0x40!=0{(w/8)as u32*if color256{2}else{1}}else{32};let tile=base+(py as u32/8)*stride+(px as u32/8)*if color256{2}else{1};let addr=0x0601_0000+tile*32+(py as u32&7)*if color256{8}else{4}+(px as u32&7)/if color256{1}else{2};let b=self.read8(addr);let ix=if color256{b}else if px&1==0{b&15}else{b>>4};if ix==0{continue}let pi=if color256{ix as u32}else{((a2>>12)as u32)*16+ix as u32};let c=self.read16(0x0500_0200+pi*2);let p=(a2>>10)&3;if best.map_or(true,|q|(p,n)<(q.1,q.2)){best=Some((c,p,n,a0&0x0c00==0x0400))}}best.map(|q|(q.0,q.1,q.3))}
     fn window_mask(&self,x:usize,y:usize,dc:u16)->u8{if dc&0xe000==0{return 0x3f}let inside=|v:usize,a:u8,b:u8,limit:u8|->bool{let v=v as u8;let end=if b>limit||a>b{limit}else{b};v>=a&&v<end};for w in 0..2{if dc&(0x2000<<w)==0{continue}let h=self.io16_raw(0x40+w*2);let v=self.io16_raw(0x44+w*2);if inside(x,(h>>8)as u8,h as u8,240)&&inside(y,(v>>8)as u8,v as u8,160){let wi=self.read16(0x0400_0048);return(if w==0{wi}else{wi>>8})as u8&0x3f}}if dc&0x9000==0x9000&&self.obj_pixel(x,y,dc,true).is_some(){return self.read8(0x0400_004b)&0x3f}self.read8(0x0400_004a)&0x3f}
     fn rgba(c:u16)->u32{fn cv(v:u16)->u32{((v as u32)<<3)|((v as u32)>>2)}let r=cv(c&31);let g=cv((c>>5)&31);let b=cv((c>>10)&31);0xff00_0000|(b<<16)|(g<<8)|r}
@@ -339,6 +342,45 @@ mod tests {
     }
 
     #[test]
+    fn boktai_solar_sensor_counts_clock_edges_and_resets() {
+        let mut g=Gba::new();g.has_gpio=true;g.has_solar=true;g.rom_len=0x1000;
+        g.write16(0x0800_00c8,1);g.write16(0x0800_00c6,7);
+        g.write16(0x0800_00c4,2);g.write16(0x0800_00c4,0);
+        for _ in 0..127{g.write16(0x0800_00c4,1);g.write16(0x0800_00c4,0)}
+        assert_eq!(g.read16(0x0800_00c4)&8,0);
+        g.write16(0x0800_00c4,1);
+        assert_eq!(g.read16(0x0800_00c4)&8,8);
+        g.write16(0x0800_00c4,2);
+        assert_eq!(g.read16(0x0800_00c4)&8,0);
+    }
+
+    #[test]
+    fn tilt_cartridge_exposes_centered_ready_sample() {
+        let mut g=Gba::new();g.has_tilt=true;g.save_kind=3;
+        g.write8(0x0e00_8000,0x55);g.write8(0x0e00_8100,0xaa);
+        assert_eq!(g.read8(0x0e00_8200),0x92);
+        assert_eq!(g.read8(0x0e00_8300),0x83);
+        assert_eq!(g.read8(0x0e00_8400),0xa0);
+        assert_eq!(g.read8(0x0e00_8500),0x03);
+        assert_eq!(g.sram[0x8000],0xff,"sensor commands do not alias SRAM");
+    }
+
+    #[test]
+    fn warioware_gyro_streams_neutral_sample_and_tracks_rumble() {
+        let mut g=Gba::new();g.has_gpio=true;g.has_gyro=true;g.rom_len=0x1000;
+        g.write16(0x0800_00c8,1);g.write16(0x0800_00c6,0x0b);
+        g.write16(0x0800_00c4,3);g.write16(0x0800_00c4,2);
+        let mut sample=0u16;
+        for _ in 0..16{
+            sample=(sample<<1)|((g.read16(0x0800_00c4)>>2)&1);
+            g.write16(0x0800_00c4,0);g.write16(0x0800_00c4,2);
+        }
+        assert_eq!(sample,0x06c0);
+        g.write16(0x0800_00c4,0x0a);assert!(g.rumble_on);
+        g.write16(0x0800_00c4,0x02);assert!(!g.rumble_on);
+    }
+
+    #[test]
     fn rtc_accepts_gba_commands_and_turns_bus_around() {
         fn begin(g:&mut Gba){g.write16(0x0800_00c6,7);g.write16(0x0800_00c4,1);g.write16(0x0800_00c4,5)}
         fn send(g:&mut Gba,v:u8){for bit in 0..8{let d=4|(((v>>bit)&1)<<1);g.write16(0x0800_00c4,d as u16);g.write16(0x0800_00c4,(d|1)as u16)}}
@@ -348,7 +390,7 @@ mod tests {
         begin(&mut g);send(&mut g,0x62);send(&mut g,0x48);g.write16(0x0800_00c4,0);
         begin(&mut g);send(&mut g,0x63);assert_eq!(read(&mut g),0x48);g.write16(0x0800_00c4,0);
         begin(&mut g);send(&mut g,0xc6);assert_eq!(read(&mut g),0x48);
-        g.rtc_control=0x40;g.rtc_regs=[0x00,0x02,0x28,0,0x63,0x59,0x59];
+        g.rtc_control=0x40;g.rtc_regs=[0x00,0x02,0x28,0,0xa3,0x59,0x59];
         g.rtc_set_cycle=0;g.cycles=16_777_216;
         assert_eq!(g.rtc_now_regs(),[0x00,0x02,0x29,1,0x00,0x00,0x00]);
         g.reset();
@@ -356,8 +398,8 @@ mod tests {
         assert_eq!(g.rtc_control,0x40);
         g.cycles=16_777_216;let before=g.rtc_now_regs();g.swi(0x26);
         assert_eq!(g.rtc_now_regs(),before);
-        g.rtc_control=0;g.rtc_regs=[0,1,1,0,0x40,0,0];g.rtc_set_cycle=g.cycles;
-        assert_eq!(g.rtc_now_regs()[4],0x40,"12-hour noon is 00 PM in bit 6");
+        g.rtc_control=0;g.rtc_regs=[0,1,1,0,0x80,0,0];g.rtc_set_cycle=g.cycles;
+        assert_eq!(g.rtc_now_regs()[4],0x80,"GBA cart RTC moves PM to bit 7");
     }
 
     #[test]
@@ -460,6 +502,18 @@ mod tests {
     }
 
     #[test]
+    fn bitmap_background_ignores_affine_overflow_wrap_bit() {
+        let mut g=Gba::new();
+        g.write16(0x0400_000c,0x2000);
+        g.write16(0x0400_0020,0x0100);g.write16(0x0400_0026,0x0100);
+        g.write32(0x0400_0028,240<<8);
+        g.write16(0x0600_0000,0x1234);
+        assert_eq!(g.bitmap_bg_pixel(3,0,0,0),None);
+        g.write32(0x0400_0028,239<<8);
+        assert_eq!(g.bitmap_bg_pixel(3,0,0,0),Some((0,0)));
+    }
+
+    #[test]
     fn dma_internal_pointers_wrap_to_channel_bus_width() {
         let mut g=Gba::new();
         g.write16(0x07ff_fffe,0x55aa);
@@ -498,6 +552,19 @@ mod tests {
         assert_eq!(g.r[1],0x1122_3344);
     }
 
+    #[test]
+    fn branch_exchange_aligns_target_for_selected_state() {
+        let mut g=Gba::new();g.r[15]=0x0800_0000;g.r[0]=0x0300_0002;
+        g.step_arm(0xe12f_ff10);
+        assert_eq!(g.r[15],0x0300_0000);assert_eq!(g.cpsr&0x20,0);
+        g.r[15]=0x0800_0000;g.r[0]=0x0300_0003;
+        g.step_arm(0xe12f_ff10);
+        assert_eq!(g.r[15],0x0300_0002);assert_ne!(g.cpsr&0x20,0);
+        g.r[15]=0x0800_0000;g.r[0]=0x0300_0002;g.cpsr|=0x20;
+        g.step_thumb(0x4700);
+        assert_eq!(g.r[15],0x0300_0000);assert_eq!(g.cpsr&0x20,0);
+    }
+
 
     #[test]
     fn eeprom_status_occupies_only_gamepak_data_bit_zero() {
@@ -506,6 +573,33 @@ mod tests {
         g.cycles=10;
         assert_eq!(g.read16(0x0d00_0000),1);
         assert_eq!(g.read32(0x0d00_0000),0x0001_0001);
+    }
+
+    #[test]
+    fn eeprom_dma_validates_command_and_stop_bits() {
+        fn put(g:&mut Gba,bits:&[u8]){for(i,&b)in bits.iter().enumerate(){g.write16(0x0200_0000+i as u32*2,b as u16)}}
+        let mut g=Gba::new();g.save_kind=2;g.rom_len=0x1000;
+        let mut read=vec![1,1,0,0,0,1,0,1,0];
+        put(&mut g,&read);assert!(g.eeprom_dma(0x0200_0000,0x0d00_0000,9));
+        assert_eq!(g.eeprom_addr,5*8);
+        read[0]=0;put(&mut g,&read);g.eeprom_addr=0;
+        assert!(g.eeprom_dma(0x0200_0000,0x0d00_0000,9));
+        assert_eq!(g.eeprom_addr,0,"invalid read opcode is ignored");
+        let mut write=vec![1,0,0,0,0,1,0,1];
+        for _ in 0..8{for bit in(0..8).rev(){write.push((0xa5>>bit)&1)}}write.push(1);
+        put(&mut g,&write);assert!(g.eeprom_dma(0x0200_0000,0x0d00_0000,73));
+        assert_eq!(&g.sram[40..48],&[0xff;8],"invalid stop bit is ignored");
+        *write.last_mut().unwrap()=0;put(&mut g,&write);
+        assert!(g.eeprom_dma(0x0200_0000,0x0d00_0000,73));
+        assert_eq!(&g.sram[40..48],&[0xa5;8]);
+    }
+
+    #[test]
+    fn save_detection_requires_documented_flash_signature() {
+        assert_eq!(Gba::detect_save(b"SRAM_V113 ... FLASH write failed"),(false,3));
+        assert_eq!(Gba::detect_save(b"FLASH_V126"),(false,1));
+        assert_eq!(Gba::detect_save(b"FLASH512_V130"),(false,1));
+        assert_eq!(Gba::detect_save(b"FLASH1M_V103"),(true,1));
     }
 
     #[test]
@@ -601,6 +695,19 @@ mod tests {
         assert_eq!(g.read16(0x0400_0062),0xf080);
         g.write8(0x0400_0084,0);
         assert_eq!(g.read16(0x0400_0062),0);
+    }
+
+    #[test]
+    fn psg_write_only_fields_do_not_echo() {
+        let mut g=Gba::new();g.write8(0x0400_0084,0x80);
+        g.write16(0x0400_0062,0xffff);g.write16(0x0400_0064,0x7fff);
+        assert_eq!(g.read16(0x0400_0062),0xffc0);
+        assert_eq!(g.read16(0x0400_0064),0x47ff);
+        g.write16(0x0400_0072,0xffff);g.write16(0x0400_0074,0x7fff);
+        assert_eq!(g.read16(0x0400_0072),0xe000);
+        assert_eq!(g.read16(0x0400_0074),0x47ff);
+        g.write16(0x0400_0078,0xffff);
+        assert_eq!(g.io[0x78],0x3f);assert_eq!(g.read8(0x0400_0078),0);
     }
 
     #[test]
@@ -777,7 +884,7 @@ fn emu()->&'static Mutex<Gba>{EMU.get_or_init(||Mutex::new(Gba::new()))}
 
 #[no_mangle] pub extern "C" fn emu_init()->i32{let _=emu();1}
 #[no_mangle] pub extern "C" fn emu_rom_buffer()->*mut u8{emu().lock().unwrap().rom.as_mut_ptr()}
-#[no_mangle] pub extern "C" fn emu_load_rom(len:i32)->i32{if len<0||len as usize>ROM_CAP{return 0}let mut e=emu().lock().unwrap();e.rom_len=len as usize;let(flash_1m,save_kind,has_gpio)={let data=&e.rom[..len as usize];(data.windows(9).any(|w|w==b"FLASH1M_V"),if data.windows(8).any(|w|w==b"EEPROM_V"){2}else if data.windows(5).any(|w|w==b"FLASH"){1}else if data.windows(6).any(|w|w==b"SRAM_V"){3}else{0},data.windows(8).any(|w|w==b"SIIRTC_V"))};e.flash_1m=flash_1m;e.save_kind=save_kind;e.has_gpio=has_gpio;e.rtc_control=0x40;e.rtc_regs=[0,1,1,0,0,0,0];e.rtc_set_cycle=0;e.rom[len as usize..].fill(0);e.reset();1}
+#[no_mangle] pub extern "C" fn emu_load_rom(len:i32)->i32{if len<0||len as usize>ROM_CAP{return 0}let mut e=emu().lock().unwrap();e.rom_len=len as usize;let(flash_1m,save_kind,has_rtc,has_solar,has_tilt,has_gyro)={let data=&e.rom[..len as usize];let(flash_1m,save_kind)=Gba::detect_save(data);(flash_1m,save_kind,data.windows(8).any(|w|w==b"SIIRTC_V"),data.get(0xac)==Some(&b'U'),data.get(0xac)==Some(&b'K'),data.get(0xac)==Some(&b'R'))};e.flash_1m=flash_1m;e.save_kind=save_kind;e.has_gpio=has_rtc||has_solar||has_gyro;e.has_solar=has_solar;e.has_tilt=has_tilt;e.has_gyro=has_gyro;e.rtc_control=0x40;e.rtc_regs=[0,1,1,0,0,0,0];e.rtc_set_cycle=0;e.rom[len as usize..].fill(0);e.reset();1}
 #[no_mangle] pub extern "C" fn emu_reset()->i32{emu().lock().unwrap().reset();1}
 #[no_mangle] pub extern "C" fn emu_set_keys(k:u32){let mut e=emu().lock().unwrap();e.keys=(k as u16)&0x3ff;let v=(!e.keys&0x3ff).to_le_bytes();e.io[0x130]=v[0];e.io[0x131]=v[1];e.update_key_irq()}
 #[no_mangle] pub extern "C" fn emu_run_frame(){let mut e=emu().lock().unwrap();e.run_frame();if !e.halt_stop{e.mix_psg()}}
