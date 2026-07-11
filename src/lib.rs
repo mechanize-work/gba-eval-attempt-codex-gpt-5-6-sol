@@ -124,6 +124,7 @@ impl Gba {
         let base=0xb0+ch*12;let ctl=u16::from_le_bytes([self.io[base+10],self.io[base+11]]);
         if ctl>>12&3!=timing||ctl&0x8000==0{return}
         if ch==3&&ctl&0x0800!=0{return}
+        if ctl>>7&3==3{self.io[base+11]&=0x7f;return}
         let smask=if ch==0{0x07ff_ffff}else{0x0fff_ffff};let dmask=if ch==3{0x0fff_ffff}else{0x07ff_ffff};
         let mut src=self.dma_src_cur[ch]&smask;let orig_dst=u32::from_le_bytes(self.io[base+4..base+8].try_into().unwrap())&dmask;let mut dst=self.dma_dst_cur[ch]&dmask;
         let fifo=timing==3&&matches!(ch,1|2);
@@ -176,7 +177,7 @@ impl Gba {
         0x0d=>self.r[0]=0xbaae_187f,
         0x0e=>{let mut s=self.r[0];let mut d=self.r[1];for _ in 0..self.r[2]{let tx=self.read32(s)as i32;let ty=self.read32(s+4)as i32;let x=self.read16(s+8)as i16 as i32;let y=self.read16(s+10)as i16 as i32;let sx=self.read16(s+12)as i16 as i32;let sy=self.read16(s+14)as i16 as i32;let a=(self.read16(s+16)>>8)as u8;if sx!=0&&sy!=0{let sn=Self::bios_sin(a);let cs=Self::bios_sin(a.wrapping_add(64));let pa=Self::bios_affine_div(cs,sx);let pb=Self::bios_affine_div(sn,sx);let pc=Self::bios_affine_div(-sn,sy);let pd=Self::bios_affine_div(cs,sy);self.write16(d,pa as u16);self.write16(d+2,pb as u16);self.write16(d+4,pc as u16);self.write16(d+6,pd as u16);self.write32(d+8,tx.wrapping_sub(pa*x+pb*y)as u32);self.write32(d+12,ty.wrapping_sub(pc*x+pd*y)as u32)}s+=20;d+=16}},
         0x0f=>{let mut s=self.r[0];let mut d=self.r[1];let stride=self.r[3];for _ in 0..self.r[2]{let sx=self.read16(s)as i16 as i32;let sy=self.read16(s+2)as i16 as i32;let a=(self.read16(s+4)>>8)as u8;if sx!=0&&sy!=0{let sn=Self::bios_sin(a);let cs=Self::bios_sin(a.wrapping_add(64));let pa=Self::bios_affine_div(cs,sx);let pb=Self::bios_affine_div(sn,sx);let pc=Self::bios_affine_div(-sn,sy);let pd=Self::bios_affine_div(cs,sy);self.write16(d,pa as u16);self.write16(d+stride,pb as u16);self.write16(d+stride*2,pc as u16);self.write16(d+stride*3,pd as u16)}s+=6;d+=stride*4}},
-        0x0b|0x0c=>{let fast=n==0x0c;let ctl=self.r[2];let fill=ctl>>24&1!=0;let words=if fast{((ctl&0x1f_ffff)+7)&!7}else{ctl&0x1f_ffff};let word=fast||ctl>>26&1!=0;let step=if word{4}else{2};let mut src=self.r[0];let mut dst=self.r[1];let end=src as u64+words as u64*step as u64;if words==0||src>=0x4000&&end<=0x1_0000_0000{let held=if fill&&words!=0{self.bios_copy_read(src,word,false)}else{0};for _ in 0..words{let v=if fill{held}else{self.bios_copy_read(src,word,true)};if word{self.write32(dst,v)}else{self.write16(dst,v as u16)}if !fill{src=src.wrapping_add(step)}dst=dst.wrapping_add(step)}if !fast{self.r[0]=src;self.r[1]=dst}}},
+        0x0b|0x0c=>{let fast=n==0x0c;let ctl=self.r[2];let fill=ctl>>24&1!=0;let words=if fast{((ctl&0x1f_ffff)+7)&!7}else{ctl&0x1f_ffff};let word=fast||ctl>>26&1!=0;let step=if word{4}else{2};let mut src=self.r[0];let mut dst=self.r[1];let end=src as u64+words as u64*step as u64;if words==0||src>=0x4000&&(fill||end<=0x1_0000_0000){let held=if fill&&words!=0{self.bios_copy_read(src,word,false)}else{0};for _ in 0..words{let v=if fill{held}else{self.bios_copy_read(src,word,true)};if word{self.write32(dst,v)}else{self.write16(dst,v as u16)}if !fill{src=src.wrapping_add(step)}dst=dst.wrapping_add(step)}if !fast{self.r[0]=src;self.r[1]=dst}}},
         0x10=>{let s=self.r[0];let mut d=self.r[1];let info=self.r[2];let len=self.read16(info)as usize;let sw=self.read8(info+2)as usize;let dw=self.read8(info+3)as usize;let off=self.read32(info+4);if matches!(sw,1|2|4|8)&&matches!(dw,1|2|4|8|16|32){let mut acc=0u32;let mut bits=0usize;for i in 0..len{let byte=self.read8(s+i as u32);for p in(0..8).step_by(sw){let raw=(byte as u32>>p)&((1u32<<sw)-1);let mut v=raw;if raw!=0||off>>31!=0{v=v.wrapping_add(off&0x7fff_ffff)}acc|=(v&if dw==32{u32::MAX}else{(1u32<<dw)-1})<<bits;bits+=dw;if bits==32{self.write32(d,acc);d+=4;bits=0;acc=0}}}}},
         0x11|0x12=>{let mut s=self.r[0];let mut d=self.r[1];let len=(self.read32(s)>>8).min(0x0100_0000)as usize;s+=4;let mut out=Vec::with_capacity(len);while out.len()<len{let flags=self.read8(s);s+=1;for bit in(0..8).rev(){if out.len()>=len{break}if flags>>bit&1==0{out.push(self.read8(s));s+=1}else{let a=self.read8(s)as usize;let b=self.read8(s+1)as usize;s+=2;let count=(a>>4)+3;let back=((a&15)<<8|b)+1;for _ in 0..count{if out.len()>=len{break}let v=if n==0x12&&back==1&&out.len()&1!=0{self.read8(d+out.len()as u32-1)}else if back<=out.len(){out[out.len()-back]}else{self.read8(d.wrapping_add(out.len()as u32).wrapping_sub(back as u32))};out.push(v)}}}}if n==0x12{for q in out.chunks(2){self.write16(d,q[0]as u16|((q.get(1).copied().unwrap_or(0)as u16)<<8));d+=2}}else{for v in out{self.write8(d,v);d+=1}}},
         0x13=>{let s=self.r[0];let mut d=self.r[1];let h=self.read32(s);let len=(h>>8).min(0x0100_0000)as usize;let width=(h&15)as usize;let tree=s+5;let ts=self.read8(s+4)as u32;let mut bp=(tree+(ts+1)*2+3)&!3;let mut word=0u32;let mut left=0;let mut pos=0u32;let mut byte=0u8;let mut nib=false;let mut out=Vec::with_capacity(len);while out.len()<len{if left==0{word=self.read32(bp);bp+=4;left=32}let bit=word>>31;word<<=1;left-=1;let node=self.read8(tree+pos);let child=(pos&!1)+(((node&0x3f)as u32+1)*2)+bit;let leaf=if bit==0{node&0x80!=0}else{node&0x40!=0};if leaf{let v=self.read8(tree+child);if width==4{if nib{byte|=(v&15)<<4;out.push(byte);nib=false}else{byte=v&15;nib=true}}else{out.push(v)}pos=0}else{pos=child}}for q in out.chunks(4){let mut v=0;for(i,b)in q.iter().enumerate(){v|=(*b as u32)<<(i*8)}self.write32(d,v);d+=4}},
@@ -250,7 +251,7 @@ impl Gba {
             7=>{self.cycles+=1;let n=b&31;let r=a.rotate_right(n);self.r[rd]=r;self.set_nz(r);if b&255!=0{self.set_c(r>>31!=0)}},
             8=>self.set_nz(a&b),9=>{let r=0u32.wrapping_sub(b);self.r[rd]=r;self.set_sub_flags(0,b,r)},10=>{let r=a.wrapping_sub(b);self.set_sub_flags(a,b,r)},11=>{let r=a.wrapping_add(b);self.set_add_flags(a,b,r)},
             12=>{self.r[rd]=a|b;self.set_nz(self.r[rd])},13=>{self.cycles+=Self::mul_cycles(a);self.r[rd]=a.wrapping_mul(b);self.set_nz(self.r[rd])},14=>{self.r[rd]=a&!b;self.set_nz(self.r[rd])},15=>{self.r[rd]=!b;self.set_nz(self.r[rd])},_=>{}}
-        } else if op&0xfc00==0x4400 {let rs=((op>>3)&15)as usize;let rd=((op&7)|((op>>4)&8))as usize;match(op>>8)&3{0=>{self.r[rd]=self.r[rd].wrapping_add(self.r[rs]);if rd==15{self.r[15]&=!1;self.cycles+=self.thumb_refill_cycle(self.r[15]);wrote_pc=true}},1=>{let r=self.r[rd].wrapping_sub(self.r[rs]);self.set_sub_flags(self.r[rd],self.r[rs],r)},2=>{self.r[rd]=self.r[rs];if rd==15{self.r[15]&=!1;self.cycles+=self.thumb_refill_cycle(self.r[15]);wrote_pc=true}},_=>if op&0x80!=0{self.undefined_exception(pc+2);wrote_pc=true}else{let x=self.r[rs];self.cpsr=(self.cpsr&!0x20)|((x&1)<<5);self.r[15]=x&if x&1!=0{!1}else{!3};self.cycles+=if x&1!=0{self.thumb_refill_cycle(self.r[15])}else{self.arm_refill_cycle(self.r[15])};wrote_pc=true}}
+        } else if op&0xfc00==0x4400 {let rs=((op>>3)&15)as usize;let rd=((op&7)|((op>>4)&8))as usize;let a=if rd==15{pc+4}else{self.r[rd]};let b=if rs==15{pc+4}else{self.r[rs]};match(op>>8)&3{0=>{self.r[rd]=a.wrapping_add(b);if rd==15{self.r[15]&=!1;self.cycles+=self.thumb_refill_cycle(self.r[15]);wrote_pc=true}},1=>{let r=a.wrapping_sub(b);self.set_sub_flags(a,b,r)},2=>{self.r[rd]=b;if rd==15{self.r[15]&=!1;self.cycles+=self.thumb_refill_cycle(self.r[15]);wrote_pc=true}},_=>if op&0x80!=0{self.undefined_exception(pc+2);wrote_pc=true}else{let x=b;self.cpsr=(self.cpsr&!0x20)|((x&1)<<5);self.r[15]=x&if x&1!=0{!1}else{!3};self.cycles+=if x&1!=0{self.thumb_refill_cycle(self.r[15])}else{self.arm_refill_cycle(self.r[15])};wrote_pc=true}}
         } else if op&0xf800==0x4800 {let rd=((op>>8)&7)as usize;let a=((pc+4)&!3)+((op&255)as u32)*4;self.cycles+=self.data_cycles(a,true)+1;self.r[rd]=self.data_read32(a)
         } else if op&0xf000==0x5000 {let rd=(op&7)as usize;let rb=((op>>3)&7)as usize;let ro=((op>>6)&7)as usize;let a=self.r[rb].wrapping_add(self.r[ro]);let ty=(op>>9)&7;self.cycles+=self.data_cycles(a,matches!(ty,0|4))+if ty>=3{1}else{0};match ty{0=>self.write32(a,self.r[rd]),1=>self.write16(a,self.r[rd]as u16),2=>self.data_write8(a,self.r[rd]as u8),3=>self.r[rd]=self.data_read8(a)as i8 as i32 as u32,4=>self.r[rd]=self.data_read32(a),5=>self.r[rd]=self.load16(a),6=>self.r[rd]=self.data_read8(a)as u32,_=>self.r[rd]=self.load16s(a)}
         } else if op&0xe000==0x6000 {let rd=(op&7)as usize;let rb=((op>>3)&7)as usize;let load=op&0x0800!=0;let byte=op&0x1000!=0;let n=((op>>6)&31)as u32;let a=self.r[rb]+if byte{n}else{n*4};self.cycles+=self.data_cycles(a,!byte)+if load{1}else{0};if load{self.r[rd]=if byte{self.data_read8(a)as u32}else{self.data_read32(a)}}else if byte{self.data_write8(a,self.r[rd]as u8)}else{self.write32(a,self.r[rd])}
@@ -739,6 +740,11 @@ mod tests {
         g.write32(0x0200_0600,0x1234_5678);
         g.r[0]=0xffff_ffff;g.r[1]=0x0200_0600;g.r[2]=0;g.swi(0x0b);
         assert_eq!(g.read32(0x0200_0600),0x1234_5678);
+
+        g.write16(0x0200_0600,0xffff);
+        g.r[0]=0xffff_ffff;g.r[1]=0x0200_0600;g.r[2]=0x0100_0002;g.swi(0x0b);
+        assert_eq!(g.read16(0x0200_0600),g.read16(0x0200_0602),"fill reuses its single source access");
+        assert_eq!(g.r[1],0x0200_0604,"fill near the address-space end is not rejected as an imaginary wrapping copy");
     }
 
     #[test]
@@ -1061,13 +1067,22 @@ mod tests {
     }
 
     #[test]
-    fn prohibited_dma_source_mode_increments_on_gba_silicon() {
+    fn prohibited_dma_source_mode_cancels_without_transferring() {
         let mut g=Gba::new();
         for i in 0..3 {g.write16(0x0200_0000+i*2,0x1100+i as u16)}
+        for i in 0..3 {g.write16(0x0300_0000+i*2,0xaaaa)}
         g.write32(0x0400_00d4,0x0200_0000);g.write32(0x0400_00d8,0x0300_0000);
-        g.write16(0x0400_00dc,3);g.write16(0x0400_00de,0x8180);
-        assert_eq!([g.read16(0x0300_0000),g.read16(0x0300_0002),g.read16(0x0300_0004)],[0x1100,0x1101,0x1102]);
-        assert_eq!(g.dma_src_cur[3],0x0200_0006);
+        g.write16(0x0400_00dc,3);let before=g.cycles;g.write16(0x0400_00de,0x8180);
+        assert_eq!([g.read16(0x0300_0000),g.read16(0x0300_0002),g.read16(0x0300_0004)],[0xaaaa;3]);
+        assert_eq!(g.read16(0x0400_00de)&0x8000,0,"hardware clears enable on the rejected request");
+        assert_eq!(g.read16(0x0400_0202)&0x0800,0,"a rejected transfer does not raise its completion IRQ");
+        assert_eq!(g.cycles,before,"no DMA bus cycles are consumed");
+
+        g.write16(0x0400_00de,0x9180);
+        assert_ne!(g.read16(0x0400_00de)&0x8000,0,"a delayed invalid transfer remains armed until its request");
+        g.run_dma(3,1);
+        assert_eq!(g.read16(0x0400_00de)&0x8000,0,"the VBlank request rejects and disarms the channel");
+        assert_eq!([g.read16(0x0300_0000),g.read16(0x0300_0002),g.read16(0x0300_0004)],[0xaaaa;3]);
     }
 
     #[test]
@@ -1393,7 +1408,7 @@ mod tests {
     }
 
     #[test]
-    fn powered_fifo_reset_immediately_requests_sound_dma() {
+    fn powered_fifo_reset_waits_for_timer_before_requesting_dma() {
         let mut g=Gba::new();g.write8(0x0400_0084,0x80);
         for i in 0..8{g.write32(0x0200_0000+i*4,0x0403_0201+i*0x0404_0404)}
         g.write32(0x0400_00bc,0x0200_0000);g.write32(0x0400_00c0,0x0400_00a0);
@@ -1401,8 +1416,10 @@ mod tests {
         for _ in 0..4{g.write32(0x0400_00a0,0)}
         assert_eq!(g.fifo_a.len(),16);assert_eq!(g.dma_src_cur[1],0x0200_0000);
         g.fifo_phase[0]=123;g.write8(0x0400_0083,8);
-        assert_eq!(g.fifo_a.len(),16);assert_eq!(g.dma_src_cur[1],0x0200_0010);
+        assert!(g.fifo_a.is_empty());assert_eq!(g.dma_src_cur[1],0x0200_0000);
         assert_eq!(g.fifo_phase[0],123);
+        g.pop_sound_fifo(0);
+        assert_eq!(g.fifo_a.len(),16);assert_eq!(g.dma_src_cur[1],0x0200_0010);
     }
 
     #[test]
