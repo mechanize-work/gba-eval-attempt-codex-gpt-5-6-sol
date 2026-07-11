@@ -42,8 +42,8 @@ impl Gba {
     fn map_vram(a: u32) -> usize { let mut x=(a as usize)&0x1ffff; if x>=0x18000{x-=0x8000} x }
     fn raw_bios32(a:u32)->u32{let b=(a&!3)as usize;let v=u32::from_le_bytes([*BIOS.get(b).unwrap_or(&0),*BIOS.get(b+1).unwrap_or(&0),*BIOS.get(b+2).unwrap_or(&0),*BIOS.get(b+3).unwrap_or(&0)]);v.rotate_right((a&3)*8)}
     fn is_eeprom_addr(&self,a:u32)->bool{a>>24==0x0d&&(self.rom_len<=0x0100_0000||a&0x00ff_ffff>=0x00ff_ff00)}
-    fn cart_fetch_cycles(&self,pc:u32,thumb:bool,seq:bool)->u64{let w=self.read16(0x0400_0204);let region=((pc>>24).saturating_sub(8)/2).min(2);let(n,s)=match region{0=>([5,4,3,9][((w>>2)&3)as usize],if w&0x10!=0{2}else{3}),1=>([5,4,3,9][((w>>5)&3)as usize],if w&0x80!=0{2}else{5}),_=>([5,4,3,9][((w>>8)&3)as usize],if w&0x400!=0{2}else{9})};let seq=seq&&pc&0x1ffff!=0;if thumb{if seq{s}else{n}}else if seq{s*2}else{n+s}}
-    fn data_cycles_seq(&self,a:u32,word:bool,seq:bool)->u64{match a>>24{0x02=>if self.memctl&1!=0||self.memctl&0x20==0{1}else{(16-((self.memctl>>24)&15)as u64)*if word{2}else{1}},0x05|0x06=>if word{2}else{1},0x04|0x07=>1,0x08..=0x0d=>self.cart_fetch_cycles(a,true,seq)+if word{self.cart_fetch_cycles(a+2,true,true)}else{0},0x0e|0x0f=>[5,4,3,9][(self.read16(0x0400_0204)&3)as usize],_=>1}}
+    fn cart_fetch_cycles(&self,pc:u32,thumb:bool,seq:bool)->u64{let w=self.read16(0x0400_0204);let region=((pc>>24).saturating_sub(8)/2).min(2);let(n,s)=match region{0=>([4,3,2,8][((w>>2)&3)as usize],if w&0x10!=0{1}else{2}),1=>([4,3,2,8][((w>>5)&3)as usize],if w&0x80!=0{1}else{4}),_=>([4,3,2,8][((w>>8)&3)as usize],if w&0x400!=0{1}else{8})};let seq=seq&&pc&0x1ffff!=0;if thumb{if seq{s}else{n}}else if seq{s*2}else{n+s}}
+    fn data_cycles_seq(&self,a:u32,word:bool,seq:bool)->u64{match a>>24{0x02=>if self.memctl&1!=0||self.memctl&0x20==0{1}else{(16-((self.memctl>>24)&15)as u64)*if word{2}else{1}},0x05|0x06=>if word{2}else{1},0x04|0x07=>1,0x08..=0x0d=>self.cart_fetch_cycles(a,true,seq)+if word{self.cart_fetch_cycles(a+2,true,true)}else{0},0x0e|0x0f=>[4,3,2,8][(self.read16(0x0400_0204)&3)as usize],_=>1}}
     fn data_cycles(&self,a:u32,word:bool)->u64{self.data_cycles_seq(a,word,false)}
     fn update_key_irq(&mut self){let ctl=self.read16(0x0400_0132);if ctl&0x4000==0{return}let selected=ctl&0x03ff;let hit=if ctl&0x8000!=0{self.keys&selected==selected}else{self.keys&selected!=0};if hit{self.io[0x203]|=0x10}}
     fn update_sio(&mut self){if self.sio_end==0||self.cycles<self.sio_end{return}self.sio_end=0;self.io[0x128]&=!0x80;if self.io[0x129]&0x30==0x20{let send=[self.io[0x12a],self.io[0x12b]];self.io[0x120..0x128].fill(0xff);self.io[0x120..0x122].copy_from_slice(&send)}else if self.io[0x129]&0x10!=0{self.io[0x120..0x124].fill(0xff)}else{self.io[0x12a]=0xff}if self.io[0x129]&0x40!=0{self.io[0x202]|=0x80}}
@@ -1018,7 +1018,6 @@ mod tests {
         assert_eq!(g.r[15],0x0300_0000);assert_eq!(g.cpsr&0x20,0);
     }
 
-
     #[test]
     fn eeprom_status_occupies_only_gamepak_data_bit_zero() {
         let mut g=Gba::new();g.save_kind=2;g.rom_len=0x1000;g.eeprom_busy=10;
@@ -1243,9 +1242,9 @@ mod tests {
     #[test]
     fn gamepak_sequential_access_restarts_at_128k_boundary() {
         let g=Gba::new();
-        assert_eq!(g.cart_fetch_cycles(0x0801_fffe,true,true),3);
-        assert_eq!(g.cart_fetch_cycles(0x0802_0000,true,true),5);
-        assert_eq!(g.cart_fetch_cycles(0x0802_0002,true,true),3);
+        assert_eq!(g.cart_fetch_cycles(0x0801_fffe,true,true),2);
+        assert_eq!(g.cart_fetch_cycles(0x0802_0000,true,true),4);
+        assert_eq!(g.cart_fetch_cycles(0x0802_0002,true,true),2);
     }
 
     #[test]
