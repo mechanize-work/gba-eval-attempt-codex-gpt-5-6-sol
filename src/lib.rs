@@ -842,6 +842,15 @@ mod tests {
     }
 
     #[test]
+    fn noise_trigger_uses_gba_polynomial_counter_seeds() {
+        let mut g=Gba::new();g.write8(0x0400_0084,0x80);g.write8(0x0400_0079,0xf0);
+        g.write16(0x0400_007c,0x8000);
+        assert_eq!(g.noise_lfsr,0x4000);assert!(g.noise_active);
+        g.write16(0x0400_007c,0x8008);
+        assert_eq!(g.noise_lfsr,0x40);assert!(!g.noise_output);
+    }
+
+    #[test]
     fn tone_and_wave_dacs_are_unipolar_and_full_scale() {
         let mut g=Gba::new();g.io[0x84]=0x80;
         g.io[0x80]=0;g.io[0x81]=0x11;g.io[0x62]=0x80;g.psg_active[0]=true;g.psg_env_vol[0]=15;
@@ -852,6 +861,21 @@ mod tests {
         assert_eq!(g.wave_sample(),(7680,7680));
         g.io[0x73]=0x80;
         assert_eq!(g.wave_sample(),(5760,5760));
+    }
+
+    #[test]
+    fn wave_ram_accesses_hidden_bank_and_two_bank_playback_alternates() {
+        let mut g=Gba::new();g.write8(0x0400_0084,0x80);
+        g.write8(0x0400_0070,0x40); // playback bank 1, CPU-visible bank 0
+        g.write8(0x0400_0090,0xab);
+        assert_eq!(g.wave_ram[0],0xab);assert_eq!(g.wave_ram[16],0);
+        assert_eq!(g.read8(0x0400_0090),0xab);
+        g.write8(0x0400_0070,0x20); // playback bank 0 first, 64-sample mode
+        g.wave_ram[0]=0x10;g.wave_ram[16]=0x20;g.wave_active=true;g.io[0x70]|=0x80;
+        g.io[0x73]=0x20;g.io[0x81]=0x44;g.io[0x74]=0;g.io[0x75]=0;
+        g.wave_phase=0;let first=g.wave_sample();
+        g.wave_phase=32u64<<32;let second=g.wave_sample();
+        assert!(first.0<second.0,"64-sample playback starts with selected bank then switches banks");
     }
 
     #[test]
@@ -1902,6 +1926,18 @@ mod tests {
     }
 
     #[test]
+    fn timer_word_write_uses_new_reload_only_on_start_edge() {
+        let mut g=Gba::new();g.cycles=100;
+        g.write32(0x0400_0100,0x0080_ff00);
+        assert_eq!(g.timer_value(0),0xff00,"a simultaneous reload/control write starts from the new reload");
+        g.cycles+=8;
+        assert_eq!(g.timer_value(0),0xff08);
+        g.write32(0x0400_0100,0x0080_f000);
+        assert_eq!(g.timer_value(0),0xff08,"an already-running timer is not restarted by another word write");
+        assert_eq!(g.timer_reload[0],0xf000,"the replacement reload is retained for the next overflow");
+    }
+
+    #[test]
     fn waitcnt_masks_unused_and_read_only_bits() {
         let mut g=Gba::new();
         g.write16(0x0400_0204,0xffff);
@@ -2383,6 +2419,21 @@ mod tests {
         assert_ne!(g.sio_end,0,"lone parent completes after the multiplayer timeout");
         g.write16(0x0400_0128,0);
         assert_ne!(g.read16(0x0400_0128)&4,0,"normal-mode SI floats high");
+    }
+
+    #[test]
+    fn normal_sio_32bit_fast_clock_uses_thirty_two_bit_period() {
+        let mut g=Gba::new();g.write32(0x0400_0120,0x1234_5678);
+        g.write16(0x0400_0128,0x5083); // 32-bit, fast internal clock, IRQ
+        assert_eq!(g.sio_end,g.cycles+32*8);
+        g.cycles=g.sio_end;g.update_sio();
+        assert_eq!(g.read32(0x0400_0120),0xffff_ffff);
+        assert_eq!(g.read16(0x0400_0128)&0x80,0);
+        assert_ne!(g.read16(0x0400_0202)&0x80,0);
+
+        g.write16(0x0400_0128,0x1082); // external clock: Start remains pending
+        assert_eq!(g.sio_end,0);
+        assert_ne!(g.read16(0x0400_0128)&0x80,0);
     }
 
     #[test]
