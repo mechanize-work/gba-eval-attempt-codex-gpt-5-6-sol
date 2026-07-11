@@ -127,7 +127,6 @@ impl Gba {
         let smask=if ch==0{0x07ff_ffff}else{0x0fff_ffff};let dmask=if ch==3{0x0fff_ffff}else{0x07ff_ffff};
         let mut src=self.dma_src_cur[ch]&smask;let orig_dst=u32::from_le_bytes(self.io[base+4..base+8].try_into().unwrap())&dmask;let mut dst=self.dma_dst_cur[ch]&dmask;
         let fifo=timing==3&&matches!(ch,1|2);
-        if fifo&&ctl&0x0200==0{return}
         let raw=u16::from_le_bytes([self.io[base+8],self.io[base+9]])as u32;let count=if fifo{4}else if raw==0{if ch==3{0x10000}else{0x4000}}else{raw};
         let word=fifo||ctl&0x0400!=0;if word{src&=!3;dst&=!3}else{src&=!1;dst&=!1}
         let both_gamepak=matches!(src>>24,0x08..=0x0f)&&matches!(dst>>24,0x08..=0x0f);
@@ -147,9 +146,10 @@ impl Gba {
         if ctl&0x4000!=0{let bit=8+ch;self.io[0x202+bit/8]|=1<<(bit&7)}
         if timing==0||ctl&0x0200==0{self.io[base+11]&=0x7f}
     }
-    fn refill_sound_fifo(&mut self,addr:u32){for ch in 1..=2{let base=0xb0+ch*12;let dst=u32::from_le_bytes(self.io[base+4..base+8].try_into().unwrap());if dst&!3==addr{self.run_dma(ch,3);let pending=if addr==0x0400_00a0{self.fifo_a.len()<=16}else{self.fifo_b.len()<=16};if !pending{break}}}}
-    fn service_pending_sound_dma(&mut self,ch:usize){if self.io[0x84]&0x80==0||!matches!(ch,1|2){return}let base=0xb0+ch*12;let ctl=u16::from_le_bytes([self.io[base+10],self.io[base+11]]);if ctl>>12&3!=3{return}let dst=u32::from_le_bytes(self.io[base+4..base+8].try_into().unwrap())&!3;let pending=match dst{0x0400_00a0=>self.fifo_a.len()<=16,0x0400_00a4=>self.fifo_b.len()<=16,_=>false};if pending{self.run_dma(ch,3)}}
-    fn pop_sound_fifo(&mut self,q:usize){if q==0{self.fifo_hold[0]=self.fifo_a.pop_front().unwrap_or(0);if self.fifo_a.len()<=16{self.refill_sound_fifo(0x0400_00a0);self.hardware_irq()}}else{self.fifo_hold[1]=self.fifo_b.pop_front().unwrap_or(0);if self.fifo_b.len()<=16{self.refill_sound_fifo(0x0400_00a4);self.hardware_irq()}}}
+    fn refill_sound_fifo(&mut self,_addr:u32){}
+    fn request_sound_fifo(&mut self,addr:u32){for ch in 1..=2{let base=0xb0+ch*12;let dst=u32::from_le_bytes(self.io[base+4..base+8].try_into().unwrap());if dst&!3==addr{self.run_dma(ch,3);let pending=if addr==0x0400_00a0{self.fifo_a.len()<=16}else{self.fifo_b.len()<=16};if !pending{break}}}}
+    fn service_pending_sound_dma(&mut self,_ch:usize){}
+    fn pop_sound_fifo(&mut self,q:usize){if q==0{self.fifo_hold[0]=self.fifo_a.pop_front().unwrap_or(0);if self.fifo_a.len()<=16{self.request_sound_fifo(0x0400_00a0);self.hardware_irq()}}else{self.fifo_hold[1]=self.fifo_b.pop_front().unwrap_or(0);if self.fifo_b.len()<=16{self.request_sound_fifo(0x0400_00a4);self.hardware_irq()}}}
     fn bios_sin(a:u8)->i32{let p=0x88c+a as usize*2;i16::from_le_bytes([BIOS[p],BIOS[p+1]])as i32}
     fn bios_affine_div(v:i32,scale:i32)->i32{(v*2).wrapping_div(scale)}
     fn bios_atan(x:i32)->i32{let a=-(((x as i64*x as i64)>>14)as i32);let mut b=((0xa9i64*a as i64)>>14)as i32+0x390;for c in [0x91c,0xfb6,0x16aa,0x2081,0x3651,0xa2f9]{b=((b as i64*a as i64)>>14)as i32+c}((x as i64*b as i64)>>16)as i32}
@@ -1348,28 +1348,30 @@ mod tests {
     }
 
     #[test]
-    fn enabling_sound_dma_services_an_already_pending_fifo_request() {
+    fn enabling_sound_dma_waits_for_fifo_timer_request() {
         let mut g=Gba::new();
         g.write8(0x0400_0084,0x80);
         for i in 0..4 {g.write32(0x0200_0000+i*4,0x0403_0201+i*0x0404_0404)}
         g.write32(0x0400_00bc,0x0200_0000);g.write32(0x0400_00c0,0x0400_00a0);
         g.write16(0x0400_00c4,1);g.write16(0x0400_00c6,0xb600);
+        assert!(g.fifo_a.is_empty());
+        g.pop_sound_fifo(0);
         assert_eq!(g.fifo_a.len(),16);
         assert_eq!(g.fifo_a.front(),Some(&1));
         assert_eq!(g.dma_src_cur[1],0x0200_0010);
     }
 
     #[test]
-    fn sound_fifo_dma_requires_repeat_mode() {
+    fn sound_fifo_dma_without_repeat_runs_once_and_disarms() {
         let mut g=Gba::new();g.write8(0x0400_0084,0x80);
         for i in 0..4 {g.write32(0x0200_0000+i*4,0x0403_0201+i*0x0404_0404)}
         g.write32(0x0400_00bc,0x0200_0000);g.write32(0x0400_00c0,0x0400_00a0);
         g.write16(0x0400_00c4,1);g.write16(0x0400_00c6,0xb400); // special timing, no repeat
-        assert!(g.fifo_a.is_empty(),"an invalid FIFO DMA must not satisfy an already-pending request");
-        g.fifo_a.extend((0..17).map(|v|v as i8));g.pop_sound_fifo(0);
-        assert_eq!(g.fifo_a.len(),16,"crossing the FIFO threshold still cannot start DMA without repeat");
-        assert_eq!(g.dma_src_cur[1],0x0200_0000);
-        assert_ne!(g.io[0xc7]&0x80,0,"the ignored request does not disarm the configured channel");
+        assert!(g.fifo_a.is_empty(),"arming DMA alone does not generate a FIFO request");
+        g.pop_sound_fifo(0);
+        assert_eq!(g.fifo_a.len(),16,"the first FIFO request still transfers four words");
+        assert_eq!(g.dma_src_cur[1],0x0200_0010);
+        assert_eq!(g.io[0xc7]&0x80,0,"without repeat the first burst disarms the channel");
     }
 
     #[test]
@@ -1380,7 +1382,10 @@ mod tests {
         assert!(g.fifo_a.is_empty());
         assert_eq!(g.dma_src_cur[1],0x0200_0000);
         g.write8(0x0400_0084,0x80);
-        assert_eq!(g.fifo_a.len(),16,"the pending request is serviced on master enable");
+        assert!(g.fifo_a.is_empty(),"master enable alone does not clock the FIFO");
+        assert_eq!(g.dma_src_cur[1],0x0200_0000);
+        g.pop_sound_fifo(0);
+        assert_eq!(g.fifo_a.len(),16,"the next timer-driven pop requests DMA");
         assert_eq!(g.dma_src_cur[1],0x0200_0010);
         g.write8(0x0400_0084,0x80);
         assert_eq!(g.fifo_a.len(),16,"rewriting an enabled master is not another request edge");
@@ -1394,9 +1399,9 @@ mod tests {
         g.write32(0x0400_00bc,0x0200_0000);g.write32(0x0400_00c0,0x0400_00a0);
         g.write16(0x0400_00c4,1);g.write16(0x0400_00c6,0xb600);
         for _ in 0..4{g.write32(0x0400_00a0,0)}
-        assert_eq!(g.fifo_a.len(),32);assert_eq!(g.dma_src_cur[1],0x0200_0010);
+        assert_eq!(g.fifo_a.len(),16);assert_eq!(g.dma_src_cur[1],0x0200_0000);
         g.fifo_phase[0]=123;g.write8(0x0400_0083,8);
-        assert_eq!(g.fifo_a.len(),16);assert_eq!(g.dma_src_cur[1],0x0200_0020);
+        assert_eq!(g.fifo_a.len(),16);assert_eq!(g.dma_src_cur[1],0x0200_0010);
         assert_eq!(g.fifo_phase[0],123);
     }
 
