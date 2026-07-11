@@ -49,13 +49,13 @@ impl Gba {
     fn data_cycles(&self,a:u32,word:bool)->u64{self.data_cycles_seq(a,word,false)}
     fn update_key_irq(&mut self){let ctl=self.read16(0x0400_0132);if ctl&0x4000==0{return}let selected=ctl&0x03ff;let hit=if ctl&0x8000!=0{self.keys&selected==selected}else{self.keys&selected!=0};if hit{self.io[0x203]|=0x10}}
     fn update_sio(&mut self){if self.sio_end==0||self.cycles<self.sio_end{return}self.sio_end=0;self.io[0x128]&=!0x80;if self.io[0x129]&0x30==0x20{let send=self.sio_send.to_le_bytes();self.io[0x120..0x128].fill(0xff);self.io[0x120..0x122].copy_from_slice(&send)}else if self.io[0x129]&0x10!=0{self.io[0x120..0x124].fill(0xff)}else{self.io[0x12a]=0xff}if self.io[0x129]&0x40!=0{self.io[0x202]|=0x80}}
-    fn clear_sound_state(&mut self){self.fifo_a.clear();self.fifo_b.clear();self.fifo_phase=[0;2];self.fifo_hold=[0;2];self.psg_phase=[0;2];self.psg_active=[false;2];self.wave_phase=0;self.wave_active=false;self.wave_ram.fill(0);self.noise_phase=0;self.noise_lfsr=0x4000;self.noise_output=false;self.noise_active=false;self.psg_clock=0;self.psg_env_vol=[0;4];self.psg_env_count=[0;4];self.psg_length=[0;4];self.psg_sweep_freq=0;self.psg_sweep_count=0;self.psg_sweep_neg=false;self.audio_hp_x=[0;2];self.audio_hp_y=[0;2];self.audio_delay=[[0;3];2];self.audio_delay_pos=0}
-    fn power_off_psg(&mut self){self.psg_phase=[0;2];self.psg_active=[false;2];self.wave_phase=0;self.wave_active=false;self.noise_phase=0;self.noise_lfsr=0x4000;self.noise_output=false;self.noise_active=false;self.psg_clock=0;self.psg_env_vol=[0;4];self.psg_env_count=[0;4];self.psg_length=[0;4];self.psg_sweep_freq=0;self.psg_sweep_count=0;self.psg_sweep_neg=false;self.audio_hp_x=[0;2];self.audio_hp_y=[0;2];self.audio_delay=[[0;3];2];self.audio_delay_pos=0}
+    fn clear_sound_state(&mut self){self.fifo_a.clear();self.fifo_b.clear();self.fifo_phase=[0;2];self.fifo_hold=[0;2];self.psg_phase=[0;2];self.psg_active=[false;2];self.wave_phase=0;self.wave_active=false;self.wave_ram.fill(0);self.noise_phase=0;self.noise_lfsr=0x4000;self.noise_output=false;self.noise_active=false;self.psg_clock=0;self.psg_env_vol=[0;4];self.psg_env_count=[0;4];self.psg_length=[0;4];self.psg_sweep_freq=0;self.psg_sweep_count=0;self.psg_sweep_neg=false}
+    fn power_off_psg(&mut self){self.psg_phase=[0;2];self.psg_active=[false;2];self.wave_phase=0;self.wave_active=false;self.noise_phase=0;self.noise_lfsr=0x4000;self.noise_output=false;self.noise_active=false;self.psg_clock=0;self.psg_env_vol=[0;4];self.psg_env_count=[0;4];self.psg_length=[0;4];self.psg_sweep_freq=0;self.psg_sweep_count=0;self.psg_sweep_neg=false}
     fn timer_ticks(&self,n:usize)->u64{let ctl=self.io[0x102+n*4];if ctl&0x80==0{return 0}if ctl&4!=0&&n>0{self.timer_overflows(n-1).saturating_sub(self.timer_start[n])}else{let div=[1u64,64,256,1024][(ctl&3)as usize];(self.cycles-self.timer_start[n])/div}}
     fn timer_overflows(&self,n:usize)->u64{self.timer_total[n]+self.timer_ticks(n)/(0x1_0000u64-self.timer_base[n]as u64).max(1)}
     fn timer_value(&self,n:usize)->u16{let ctl=self.io[0x102+n*4];if ctl&0x80==0{return self.timer_base[n]}let ticks=self.timer_ticks(n);let span=0x1_0000u64-self.timer_base[n]as u64;if ticks<span{self.timer_base[n].wrapping_add(ticks as u16)}else{self.timer_base[n].wrapping_add(((ticks-span)%span.max(1))as u16)}}
     fn timer_period_cycles(&self,n:usize)->Option<u64>{let ctl=self.io[0x102+n*4];if ctl&0x80==0{return None}let span=0x1_0000u64-self.timer_base[n]as u64;if n>0&&ctl&4!=0{Some(span.saturating_mul(self.timer_period_cycles(n-1)?))}else{Some(span.saturating_mul([1u64,64,256,1024][(ctl&3)as usize]))}}
-    fn timer_phase_cycles(&self,n:usize)->u64{let ctl=self.io[0x102+n*4];if ctl&0x80==0{return 0}let span=0x1_0000u64-self.timer_base[n]as u64;let ticks=self.timer_ticks(n)%span.max(1);if n>0&&ctl&4!=0{ticks.saturating_mul(self.timer_period_cycles(n-1).unwrap_or(0))}else{ticks*[1u64,64,256,1024][(ctl&3)as usize]}}
+    fn timer_phase_cycles(&self,n:usize)->u64{let ctl=self.io[0x102+n*4];if ctl&0x80==0{return 0}let span=0x1_0000u64-self.timer_base[n]as u64;let ticks=self.timer_ticks(n)%span.max(1);if n>0&&ctl&4!=0{ticks.saturating_mul(self.timer_period_cycles(n-1).unwrap_or(0)).saturating_add(self.timer_phase_cycles(n-1))}else{ticks*[1u64,64,256,1024][(ctl&3)as usize]}}
     fn select_fifo_timer(&mut self,q:usize,n:usize){self.fifo_phase[q]=self.timer_phase_cycles(n).saturating_mul(32768)}
     fn update_timers(&mut self){for n in 0..4{let ctl=self.io[0x102+n*4];if ctl&0x80==0{continue}let over=self.timer_overflows(n);if over>self.timer_seen[n]{if ctl&0x40!=0{let bit=3+n;self.io[0x202+bit/8]|=1<<(bit&7)}let span=0x1_0000u64-self.timer_base[n]as u64;let unit=if ctl&4!=0&&n>0{span}else{span*[1u64,64,256,1024][(ctl&3)as usize]};if self.timer_reload[n]!=self.timer_base[n]{self.timer_start[n]+=unit;self.timer_total[n]+=1;self.timer_base[n]=self.timer_reload[n]}else{let local=over-self.timer_total[n];self.timer_start[n]+=unit*local;self.timer_total[n]+=local}self.timer_seen[n]=self.timer_overflows(n)}}}
     fn gpio_off(&self,a:u32)->Option<u32>{if !self.has_gpio||!matches!(a>>24,0x08..=0x0d){return None}let o=a.wrapping_sub(0x0800_0000)&0x01ff_ffff;if(0xc4..=0xc9).contains(&o){Some(o)}else{None}}
@@ -251,10 +251,10 @@ impl Gba {
     fn psg_sample(&mut self)->(i32,i32){if self.io[0x84]&0x80==0{return(0,0)}let route=self.read16(0x0400_0080);let mut l=0;let mut r=0;for q in 0..2{if !self.psg_active[q]{continue}let h=self.read16(0x0400_0062+q as u32*6);let x=self.io16_raw(0x64+q*6);let f=(x&0x7ff)as u64;let inc=((4u64<<32)/(2048-f).max(1))&0xffff_ffff;self.psg_phase[q]=(self.psg_phase[q]+inc)&0xffff_ffff;let duty=[1u64,2,4,6][((h>>6)&3)as usize];let hi=self.psg_phase[q]<(duty<<29);let vol=self.psg_env_vol[q]as i32;let s=if hi{vol*512}else{0};if route>>(8+q)&1!=0{r+=s}if route>>(12+q)&1!=0{l+=s}}(l,r)}
     fn wave_sample(&mut self)->(i32,i32){if !self.wave_active||self.io[0x84]&0x80==0||self.io[0x70]&0x80==0{return(0,0)}let h=self.read16(0x0400_0072);let x=self.io16_raw(0x74);let inc=(64u64<<32)/(2048-(x&0x7ff)as u64).max(1);let count=if self.io[0x70]&0x20!=0{64}else{32};self.wave_phase=(self.wave_phase+inc)%((count as u64)<<32);let pos=(self.wave_phase>>32)as usize;let selected=((self.io[0x70]>>6)&1)as usize;let bank=selected^(if count==64{pos/32}else{0});let b=self.wave_ram[bank*16+(pos&31)/2];let raw=if pos&1==0{b>>4}else{b&15};let code=(h>>13)&3;let s=if h&0x8000!=0{raw as i32*384}else{match code{0=>0,1=>raw as i32*512,2=>raw as i32*256,_=>raw as i32*128}};let route=self.read16(0x0400_0080);(if route&0x4000!=0{s}else{0},if route&0x400!=0{s}else{0})}
     fn noise_sample(&mut self)->(i32,i32){if !self.noise_active||self.io[0x84]&0x80==0{return(0,0)}let h=self.read16(0x0400_007c);let code=(h&7)as u64;let div=if code==0{1}else{code*2};let shift=(h>>4)&15;let rate=524_288u64/(div<<shift).max(1);self.noise_phase+=rate<<32;let step=32768u64<<32;while self.noise_phase>=step{self.noise_phase-=step;let carry=self.noise_lfsr&1!=0;self.noise_lfsr>>=1;if carry{self.noise_lfsr^=if h&8!=0{0x60}else{0x6000}}self.noise_output=carry}let vol=self.psg_env_vol[3]as i32;let s=if self.noise_output{0}else{vol*512};let route=self.read16(0x0400_0080);(if route&0x8000!=0{s}else{0},if route&0x800!=0{s}else{0})}
-    fn dac_clip(&self,sample:i32)->i32{let bias=(self.io16_raw(0x88)&0x03fe)as i32;sample.clamp(-bias*32,(1023-bias)*32)}
-    fn mix_psg_from(&mut self,start:usize){for i in start..self.audio_pairs{self.clock_psg();let(mut l,mut r)=self.psg_sample();let(wl,wr)=self.wave_sample();let(nl,nr)=self.noise_sample();l+=wl+nl;r+=wr+nr;let route=self.read16(0x0400_0080);let ratio=[1,2,4,4][(self.io[0x82]&3)as usize];l=l*ratio*(((route>>4)&7)as i32+1)/32;r=r*ratio*((route&7)as i32+1)/32;let raw=[self.dac_clip(self.audio[i*2]as i32+l),self.dac_clip(self.audio[i*2+1]as i32+r)];for ch in 0..2{let delayed=self.audio_delay[ch][self.audio_delay_pos];self.audio_delay[ch][self.audio_delay_pos]=raw[ch];let y=(self.audio_hp_y[ch]+(delayed-self.audio_hp_x[ch])*256)*255/256;self.audio_hp_x[ch]=delayed;self.audio_hp_y[ch]=y;self.audio[i*2+ch]=(y/256).clamp(-32768,32767)as i16}self.audio_delay_pos=(self.audio_delay_pos+1)%3}}
+    fn dac_clip(&self,sample:i32)->i32{let bias=(self.io16_raw(0x88)&0x03fe)as i32;let level=sample.saturating_add(bias*32).clamp(0,1023*32);let quantum=64<<((self.io[0x89]>>6)&3);level/quantum*quantum-512*32}
+    fn mix_psg_from(&mut self,start:usize){for i in start..self.audio_pairs{if self.io[0x84]&0x80!=0{self.clock_psg()}let(mut l,mut r)=self.psg_sample();let(wl,wr)=self.wave_sample();let(nl,nr)=self.noise_sample();l+=wl+nl;r+=wr+nr;let route=self.read16(0x0400_0080);let ratio=[1,2,4,4][(self.io[0x82]&3)as usize];l=l*ratio*(((route>>4)&7)as i32+1)/32;r=r*ratio*((route&7)as i32+1)/32;let raw=[self.dac_clip(self.audio[i*2]as i32+l),self.dac_clip(self.audio[i*2+1]as i32+r)];for ch in 0..2{let delayed=self.audio_delay[ch][self.audio_delay_pos];self.audio_delay[ch][self.audio_delay_pos]=raw[ch];let y=(self.audio_hp_y[ch]+(delayed-self.audio_hp_x[ch])*256)*255/256;self.audio_hp_x[ch]=delayed;self.audio_hp_y[ch]=y;self.audio[i*2+ch]=(y/256).clamp(-32768,32767)as i16}self.audio_delay_pos=(self.audio_delay_pos+1)%3}}
     #[cfg(test)] fn mix_psg(&mut self){self.mix_psg_from(0)}
-    fn finish_audio_from(&mut self,start:usize){if self.io[0x84]&0x80==0{self.audio[start*2..self.audio_pairs*2].fill(0)}else if !self.halt_stop{self.mix_psg_from(start)}}
+    fn finish_audio_from(&mut self,start:usize){if self.halt_stop{return}if self.io[0x84]&0x80==0{self.audio[start*2..self.audio_pairs*2].fill(0)}self.mix_psg_from(start)}
     #[cfg(test)] fn finish_audio(&mut self){self.finish_audio_from(0)}
     fn render(&mut self){
         let dc=self.read16(0x0400_0000);let mode=dc&7;
@@ -280,16 +280,6 @@ impl Gba {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    #[ignore]
-    fn dump_probe_frames() {
-        let rom=std::env::var("GBA_PROBE_ROM").unwrap();let frames=std::env::var("GBA_PROBE_FRAMES").unwrap().parse::<usize>().unwrap();
-        let dir=std::env::var("GBA_PROBE_DIR").unwrap();std::fs::create_dir_all(&dir).unwrap();
-        let data=std::fs::read(rom).unwrap();let mut g=Gba::new();g.rom[..data.len()].copy_from_slice(&data);g.rom_len=data.len();g.reset();
-        for n in 0..frames{g.run_frame();if n<6{eprintln!("frame={n} cycles={} dispcnt={:04x} blank={}/{} writes={} pc={:08x}",g.cycles,g.io16_raw(0),g.blank_prefix,g.blank_suffix,g.dispcnt_writes,g.last_dispcnt_pc)}g.finish_audio();g.audio_pairs=0;let mut out=Vec::with_capacity(g.fb.len()*4);for &p in g.fb.iter(){out.extend_from_slice(&p.to_le_bytes())}std::fs::write(format!("{dir}/frame_{n:05}.rgba"),out).unwrap()}
-    }
-
 
     #[test]
     fn stop_freezes_clocked_hardware() {
@@ -1555,8 +1545,8 @@ mod tests {
         assert_eq!(g.read16(0x0400_0062),0);
         assert_eq!(g.psg_clock,0);assert_eq!(g.psg_length,[0;4]);
         assert_eq!(g.wave_ram[0],0x5a,"power-off preserves wave RAM");
-        assert_eq!(g.audio_hp_x,[0;2]);assert_eq!(g.audio_hp_y,[0;2]);
-        assert_eq!(g.audio_delay,[[0;3];2]);assert_eq!(g.audio_delay_pos,0);
+        assert_eq!(g.audio_hp_x,[1,2]);assert_eq!(g.audio_hp_y,[3,4]);
+        assert_eq!(g.audio_delay,[[5;3],[6;3]]);assert_eq!(g.audio_delay_pos,2);
     }
 
     #[test]
@@ -1567,12 +1557,20 @@ mod tests {
     }
 
     #[test]
+    fn soundbias_still_drives_dac_with_sound_master_off() {
+        let mut g=Gba::new();g.reset();g.write16(0x0400_0088,0);g.audio_pairs=4;g.audio[..8].fill(1234);
+        g.finish_audio();
+        assert_eq!(g.audio[6],-16320);
+        assert_eq!(g.psg_clock,0,"the powered-off frame sequencer remains stopped");
+    }
+
+    #[test]
     fn high_pass_filter_retains_fractional_capacitor_state() {
         let mut g=Gba::new();
-        g.audio_pairs=4;g.audio[..8].fill(0);g.audio[0]=1;
+        g.reset();g.audio_pairs=5;g.audio[..10].fill(0);g.audio[0]=64;
         g.mix_psg();
-        assert_eq!(g.audio[6],0);
-        assert_eq!(g.audio_hp_y[0],255,"a sub-sample impulse remains in Q8 filter state");
+        assert_eq!(g.audio[8],0);
+        assert_eq!(g.audio_hp_y[0],-63,"a decayed DAC impulse remains in fractional Q8 filter state");
     }
 
     #[test]
@@ -1589,10 +1587,29 @@ mod tests {
     fn soundbias_bounds_the_final_dac_sum() {
         let mut g=Gba::new();g.reset();
         assert_eq!(g.dac_clip(i32::MIN),-16384);
-        assert_eq!(g.dac_clip(i32::MAX),16352);
+        assert_eq!(g.dac_clip(i32::MAX),16320);
         g.write16(0x0400_0088,0x0100);
-        assert_eq!(g.dac_clip(-9000),-8192);
-        assert_eq!(g.dac_clip(30000),24544);
+        assert_eq!(g.dac_clip(-9000),-16384);
+        assert_eq!(g.dac_clip(0),-8192,"bias changes shift the physical DAC level before analog filtering");
+        assert_eq!(g.dac_clip(30000),16320);
+    }
+
+    #[test]
+    fn soundbias_resolution_quantizes_the_pwm_level() {
+        let mut g=Gba::new();g.reset();
+        for (mode,step) in [(0,64),(1,128),(2,256),(3,512)] {
+            g.write16(0x0400_0088,0x0200|(mode<<14));
+            assert_eq!(g.dac_clip(step-1),0);
+            assert_eq!(g.dac_clip(step),step);
+        }
+    }
+
+    #[test]
+    fn soundbias_shift_reaches_the_analog_high_pass_filter() {
+        let mut g=Gba::new();g.reset();g.write16(0x0400_0088,0);
+        g.audio_pairs=4;g.audio[..8].fill(0);g.mix_psg();
+        assert_eq!(g.audio[6],-16320);
+        assert_eq!(g.audio_hp_x[0],-16384);
     }
 
     #[test]
@@ -1641,6 +1658,11 @@ mod tests {
         let mut live=Gba::new();live.write16(0x0400_0104,0xff00);live.write8(0x0400_0106,0x80);
         live.cycles=128;live.fifo_phase=[7,9];live.write8(0x0400_0083,4);
         assert_eq!(live.fifo_phase,[128*32768,9],"a selector change uses the new timer's progress toward overflow");
+
+        let mut cascade=Gba::new();cascade.write16(0x0400_0100,0xff00);cascade.write8(0x0400_0102,0x80);
+        cascade.write16(0x0400_0104,0xfffe);cascade.write8(0x0400_0106,0x84);cascade.cycles=128;
+        cascade.write8(0x0400_0083,4);
+        assert_eq!(cascade.fifo_phase[0],128*32768,"a count-up timer includes its parent's partial period");
     }
 
     #[test]
@@ -1944,8 +1966,8 @@ mod tests {
         assert_eq!(g.psg_active,[false;2]);assert!(!g.wave_active&&!g.noise_active);
         assert!(g.wave_ram.iter().all(|&v|v==0));
         assert_eq!(g.noise_lfsr,0x4000);assert!(!g.noise_output);assert_eq!(g.psg_clock,0);
-        assert_eq!(g.audio_hp_x,[0;2]);assert_eq!(g.audio_hp_y,[0;2]);
-        assert_eq!(g.audio_delay,[[0;3];2]);assert_eq!(g.audio_delay_pos,0);
+        assert_eq!(g.audio_hp_x,[1,2]);assert_eq!(g.audio_hp_y,[3,4]);
+        assert_eq!(g.audio_delay,[[5;3],[6;3]]);assert_eq!(g.audio_delay_pos,2);
         assert_eq!(g.read16(0x0400_0088),0x0200);
     }
 
