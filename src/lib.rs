@@ -229,7 +229,7 @@ impl Gba {
             2|3=>{let rn=((op>>16)&15)as usize;let rd=((op>>12)&15)as usize;if op>>25&1!=0&&op&15==15{self.undefined_exception(pc+4);return}let mut off=if op>>25&1!=0{self.operand2(op&0xfff)}else{op&0xfff};if op>>23&1==0{off=(!off).wrapping_add(1)}let pre=op>>24&1!=0;let addr=if pre{self.r[rn].wrapping_add(off)}else{self.r[rn]};let load=op>>20&1!=0;let byte=op>>22&1!=0;self.cycles+=self.data_cycles(addr,!byte)+if load{1}else{0};if load{self.r[rd]=if byte{self.data_read8(addr)as u32}else{self.data_read32(addr)}}else if byte{self.data_write8(addr,if rd==15{(pc+12)as u8}else{self.r[rd]as u8})}else{self.write32(addr,if rd==15{pc+12}else{self.r[rd]})}let wb=(!pre||op>>21&1!=0)&&!(load&&rn==rd);if wb{self.r[rn]=self.r[rn].wrapping_add(off)}if load&&rd==15{self.r[15]&=!3;self.cycles+=self.arm_refill_cycle(self.r[15])}else if wb&&rn==15{self.cycles+=self.arm_refill_cycle(self.r[15])}}
             0|1=>{let reg_shift=op&0x0200_0010==0x10;if reg_shift{self.cycles+=1}let code=(op>>21)&15;let rn_i=((op>>16)&15)as usize;let rn=self.r[rn_i].wrapping_add(if reg_shift&&rn_i==15{4}else{0});let rd=((op>>12)&15)as usize;let(b,shc)=self.operand2_c(op);let ci=(self.cpsr>>29)&1;let res=match code{0=>rn&b,1=>rn^b,2=>rn.wrapping_sub(b),3=>b.wrapping_sub(rn),4=>rn.wrapping_add(b),5=>rn.wrapping_add(b).wrapping_add(ci),6=>rn.wrapping_sub(b).wrapping_sub(1-ci),7=>b.wrapping_sub(rn).wrapping_sub(1-ci),8=>rn&b,9=>rn^b,10=>rn.wrapping_sub(b),11=>rn.wrapping_add(b),12=>rn|b,13=>b,14=>rn&!b,_=>!b};let flags=op>>20&1!=0||matches!(code,8..=11);if !matches!(code,8..=11){self.r[rd]=res;if rd==15{let thumb=flags&&self.spsr[Self::mode_bank(self.cpsr)]&0x20!=0;let target=res&if thumb{!1}else{!3};self.cycles+=if thumb{self.thumb_refill_cycle(target)}else{self.arm_refill_cycle(target)}}}if flags{match code{2|10=>self.set_sub_flags(rn,b,res),3=>self.set_sub_flags(b,rn,res),4|11=>self.set_add_flags(rn,b,res),5=>self.set_adc_flags(rn,b,ci,res),6=>self.set_sbc_flags(rn,b,1-ci,res),7=>self.set_sbc_flags(b,rn,1-ci,res),_=>{self.set_nz(res);if let Some(c)=shc{self.set_c(c)}}}}}
             _=>self.undefined_exception(pc+4)
-        } if (op>>25)&7==4&&op>>20&1==0&&prev_exec.wrapping_add(4)==pc{let prev=self.read32(prev_exec);if (prev>>25)&7==4&&prev>>20&1!=0&&prev&0x8000==0&&matches!(pc>>24,0x08..=0x0d)&&self.read16(0x0400_0204)&0x4000==0{self.cycles=self.cycles.saturating_sub(self.cart_fetch_cycles(pc.wrapping_add(4),false,false)+1)}}if((op>>25)&7)<=1&&op>>20&1!=0&&(op>>12)&15==15||((op>>25)&7)==4&&op>>22&1!=0&&op>>20&1!=0&&(op&0xffff==0||op&0x8000!=0){let bank=Self::mode_bank(self.cpsr);let saved=self.spsr[bank];self.set_cpsr_masked(saved,u32::MAX)}if (op>>25)&7!=5&&self.r[15]==pc.wrapping_add(8){self.r[15]=pc.wrapping_add(4)}self.r[15]&=if self.cpsr&0x20!=0{!1}else{!3};
+        } if (op>>25)&7==4&&prev_exec.wrapping_add(4)==pc&&matches!(pc>>24,0x08..=0x0d){let prev=self.read32(prev_exec);if (prev>>25)&7==4{if prev>>20&1!=0&&prev&0x8000==0&&(op>>20&1==0||op&0x8000==0){self.cycles=self.cycles.saturating_sub(self.cart_fetch_cycles(pc.wrapping_add(4),false,false)+1)}else if op>>20&1!=0&&op&0x8000==0&&prev>>20&1==0{let tail=if self.read16(0x0400_0204)&0x4000!=0{1}else{self.arm_refill_cycle(pc.wrapping_add(4))};self.cycles=self.cycles.saturating_sub(self.cart_fetch_cycles(pc.wrapping_add(4),false,false)+tail)}}}if((op>>25)&7)<=1&&op>>20&1!=0&&(op>>12)&15==15||((op>>25)&7)==4&&op>>22&1!=0&&op>>20&1!=0&&(op&0xffff==0||op&0x8000!=0){let bank=Self::mode_bank(self.cpsr);let saved=self.spsr[bank];self.set_cpsr_masked(saved,u32::MAX)}if (op>>25)&7!=5&&self.r[15]==pc.wrapping_add(8){self.r[15]=pc.wrapping_add(4)}self.r[15]&=if self.cpsr&0x20!=0{!1}else{!3};
     }
     fn step_thumb(&mut self, op:u16) {
         let pc=self.r[15];let prev_exec=self.last_exec_pc;self.last_exec_pc=pc; self.r[15]=pc+4;let mut wrote_pc=false;
@@ -266,7 +266,7 @@ impl Gba {
         } else if op&0xf800==0xe000 {let d=(((op&0x7ff)as i16)<<5>>4)as i32;self.r[15]=(pc+4).wrapping_add(d as u32);self.cycles+=self.thumb_refill_cycle(self.r[15]);wrote_pc=true
         } else if op&0xf800==0xf000 {self.r[14]=(pc+4).wrapping_add(((((op&0x7ff)as i16)<<5>>5)as i32 as u32)<<12)
         } else if op&0xf800==0xf800 {let t=self.r[14].wrapping_add(((op&0x7ff)as u32)*2);self.r[14]=(pc+2)|1;self.r[15]=t;self.cycles+=self.thumb_refill_cycle(t);wrote_pc=true}
-        if op&0xf800==0xc000&&prev_exec.wrapping_add(2)==pc&&self.read16(prev_exec)&0xf800==0xc800&&matches!(pc>>24,0x08..=0x0d)&&self.read16(0x0400_0204)&0x4000==0{self.cycles=self.cycles.saturating_sub(self.thumb_refill_cycle(pc))}
+        if prev_exec.wrapping_add(2)==pc&&matches!(pc>>24,0x08..=0x0d){let prev=self.read16(prev_exec);let cur=op&0xf800;let old=prev&0xf800;if(cur==0xc000&&matches!(old,0xc000|0xc800))||(cur==0xc800&&old==0xc800){let overlap=if self.read16(0x0400_0204)&0x4000!=0{1}else{self.thumb_refill_cycle(pc)};self.cycles=self.cycles.saturating_sub(overlap)}else if cur==0xc800&&old==0xc000{let overlap=if self.read16(0x0400_0204)&0x4000!=0{1}else{self.cart_fetch_cycles(pc.wrapping_add(2),true,false)+2};self.cycles=self.cycles.saturating_sub(overlap)}}
         if !wrote_pc&&self.r[15]==pc+4{self.r[15]=pc+2}
     }
     fn step(&mut self){self.update_sio();self.update_timers();let pc=self.r[15];let thumb=self.cpsr&0x20!=0;let break_prefetch;let prefetch_bug;let early;let seq=self.last_fetch_thumb==thumb&&pc==self.last_fetch_pc.wrapping_add(if thumb{2}else{4});self.last_fetch_pc=pc;self.last_fetch_thumb=thumb;self.open_bus=if thumb{let region=pc>>24;if region==3{let h=self.read16(pc.wrapping_add(4))as u32;if pc&2==0{h|(self.open_bus&0xffff_0000)}else{(self.open_bus&0xffff)|(h<<16)}}else if region==0||region==7{let(lo,hi)=if pc&2==0{(self.read16(pc.wrapping_add(4)),self.read16(pc.wrapping_add(6)))}else{(self.read16(pc.wrapping_add(2)),self.read16(pc.wrapping_add(4)))};(lo as u32)|((hi as u32)<<16)}else{let h=self.read16(pc.wrapping_add(4))as u32;h|(h<<16)}}else{self.read32(pc.wrapping_add(8))};if thumb{let op=self.read16(pc);let paired_block_store=seq&&op&0xf800==0xc000&&self.read16(pc.wrapping_sub(2))&0xf800==0xc800&&matches!(pc>>24,0x08..=0x0d)&&self.read16(0x0400_0204)&0x4000==0;break_prefetch=Self::breaks_cart_prefetch(op as u32,true);prefetch_bug=Self::prefetch_disable_bug(op as u32,true);early=if matches!(pc>>24,0x08..=0x0d)&&!seq&&prefetch_bug&&self.read16(0x0400_0204)&0x4000==0{self.cart_fetch_cycles(pc,thumb,false).saturating_sub(self.cart_fetch_cycles(pc,thumb,true))}else{0};if pc<0x4000{self.bios_latch=self.open_bus}self.step_thumb(op);if paired_block_store{self.cycles=self.cycles.saturating_sub(self.thumb_refill_cycle(pc))}}else{let op=self.read32(pc);break_prefetch=Self::breaks_cart_prefetch(op,false);prefetch_bug=Self::prefetch_disable_bug(op,false);early=if matches!(pc>>24,0x08..=0x0d)&&!seq&&prefetch_bug&&self.read16(0x0400_0204)&0x4000==0{self.cart_fetch_cycles(pc,thumb,false).saturating_sub(self.cart_fetch_cycles(pc,thumb,true))}else{0};self.cycles+=early;if pc<0x4000{self.bios_latch=self.open_bus}self.step_arm(op);if matches!(pc>>24,0x08..=0x0d)&&self.read16(0x0400_0204)&0x4000!=0&&(op>>25)&7==4&&op>>20&1!=0&&op&0x8000!=0{self.cycles+=if seq{4}else{11}}}if break_prefetch&&matches!(pc>>24,0x08..=0x0d)&&self.read16(0x0400_0204)&0x4000==0&&self.r[15]==pc.wrapping_add(if thumb{2}else{4}){self.last_fetch_pc=u32::MAX}self.cycles+=(match pc>>24{0x08..=0x0d=>self.cart_fetch_cycles(pc,thumb,seq&&!(prefetch_bug&&self.read16(0x0400_0204)&0x4000==0)),0x0e|0x0f=>[4,3,2,8][(self.read16(0x0400_0204)&3)as usize],0x02=>if self.memctl&1!=0||self.memctl&0x20==0{1}else{let w=16-((self.memctl>>24)&15)as u64;if thumb{w}else{w*2}},0x05|0x06=>(if thumb{1}else{2})+self.video_bus_busy()as u64,0x07=>1+self.video_bus_busy()as u64,_=>1})-early}
@@ -1707,6 +1707,27 @@ mod tests {
         g.step_thumb(0xc802); // LDMIA r0!, {r1}
         g.step_thumb(0xc202); // STMIA r2!, {r1}
         assert_eq!((g.read32(0x0200_0100),g.cycles),(0x1234_5678,20));
+        g.write16(0x0400_0204,0x4000);g.cycles=0;g.r[0]=0x0200_0000;g.r[2]=0x0200_0100;g.r[15]=0x0800_0000;
+        g.step_thumb(0xc802);g.step_thumb(0xc202);
+        assert_eq!(g.cycles,10);
+        g.write16(0x0400_0204,0);g.rom[..4].copy_from_slice(&[0x02,0xc2,0x02,0xc8]);g.cycles=0;g.r[0]=0x0200_0000;g.r[2]=0x0200_0100;g.r[15]=0x0800_0000;
+        g.step_thumb(0xc202);g.step_thumb(0xc802);
+        assert_eq!(g.cycles,16);
+        g.write16(0x0400_0204,0x4000);g.cycles=0;g.r[0]=0x0200_0000;g.r[2]=0x0200_0100;g.r[15]=0x0800_0000;
+        g.step_thumb(0xc202);g.step_thumb(0xc802);
+        assert_eq!(g.cycles,10);
+        g.write16(0x0400_0204,0);g.rom[..4].copy_from_slice(&[0x02,0xc8,0x02,0xca]);g.cycles=0;g.r[0]=0x0200_0000;g.r[2]=0x0200_0100;g.r[15]=0x0800_0000;
+        g.step_thumb(0xc802);g.step_thumb(0xca02);
+        assert_eq!(g.cycles,21);
+        g.write16(0x0400_0204,0x4000);g.cycles=0;g.r[0]=0x0200_0000;g.r[2]=0x0200_0100;g.r[15]=0x0800_0000;
+        g.step_thumb(0xc802);g.step_thumb(0xca02);
+        assert_eq!(g.cycles,11);
+        g.write16(0x0400_0204,0);g.rom[..4].copy_from_slice(&[0x02,0xc0,0x02,0xc2]);g.cycles=0;g.r[0]=0x0200_0000;g.r[2]=0x0200_0100;g.r[15]=0x0800_0000;
+        g.step_thumb(0xc002);g.step_thumb(0xc202);
+        assert_eq!(g.cycles,19);
+        g.write16(0x0400_0204,0x4000);g.cycles=0;g.r[0]=0x0200_0000;g.r[2]=0x0200_0100;g.r[15]=0x0800_0000;
+        g.step_thumb(0xc002);g.step_thumb(0xc202);
+        assert_eq!(g.cycles,9);
     }
 
     #[test]
@@ -1715,6 +1736,21 @@ mod tests {
         g.step_arm(0xe8b0_0002); // LDMIA r0!, {r1}
         g.step_arm(0xe8a2_0002); // STMIA r2!, {r1}
         assert_eq!((g.read32(0x0200_0100),g.cycles),(0x1234_5678,24));
+        g.write16(0x0400_0204,0x4000);g.cycles=0;g.r[0]=0x0200_0000;g.r[2]=0x0200_0100;g.r[15]=0x0800_0000;
+        g.step_arm(0xe8b0_0002);g.step_arm(0xe8a2_0002);
+        assert_eq!(g.cycles,9);
+        g.write16(0x0400_0204,0);g.rom[..8].copy_from_slice(&[0x02,0x00,0xa2,0xe8,0x02,0x00,0xb0,0xe8]);g.cycles=0;g.r[0]=0x0200_0000;g.r[2]=0x0200_0100;g.r[15]=0x0800_0000;
+        g.step_arm(0xe8a2_0002);g.step_arm(0xe8b0_0002);
+        assert_eq!(g.cycles,22);
+        g.write16(0x0400_0204,0x4000);g.cycles=0;g.r[0]=0x0200_0000;g.r[2]=0x0200_0100;g.r[15]=0x0800_0000;
+        g.step_arm(0xe8a2_0002);g.step_arm(0xe8b0_0002);
+        assert_eq!(g.cycles,9);
+        g.write16(0x0400_0204,0);g.rom[..8].copy_from_slice(&[0x02,0x00,0xb0,0xe8,0x02,0x00,0xb2,0xe8]);g.cycles=0;g.r[0]=0x0200_0000;g.r[2]=0x0200_0100;g.r[15]=0x0800_0000;
+        g.step_arm(0xe8b0_0002);g.step_arm(0xe8b2_0002);
+        assert_eq!(g.cycles,23);
+        g.write16(0x0400_0204,0x4000);g.cycles=0;g.r[0]=0x0200_0000;g.r[2]=0x0200_0100;g.r[15]=0x0800_0000;
+        g.step_arm(0xe8b0_0002);g.step_arm(0xe8b2_0002);
+        assert_eq!(g.cycles,9);
     }
 
     #[test]
